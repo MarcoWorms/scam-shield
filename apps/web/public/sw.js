@@ -1,17 +1,22 @@
-const CACHE_NAME = "scamshield-v4";
+const CACHE_NAME = "scamshield-v5";
 const SHARE_CACHE = "scamshield-share-v1";
 
-const PRECACHE_URLS = [
-  "/",
-  "/index.html",
-  "/manifest.webmanifest",
-  "/icons/icon-192.png",
-  "/icons/icon-512.png",
-];
+function getScopePath() {
+  const path = new URL(self.registration.scope).pathname;
+  return path.endsWith("/") ? path : `${path}/`;
+}
 
 self.addEventListener("install", (event) => {
+  const base = getScopePath();
+  const precache = [
+    base,
+    `${base}index.html`,
+    `${base}manifest.webmanifest`,
+    `${base}icons/icon-192.png`,
+    `${base}icons/icon-512.png`,
+  ];
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS).catch(() => undefined))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(precache).catch(() => undefined))
   );
   self.skipWaiting();
 });
@@ -31,8 +36,9 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
+  const base = getScopePath();
 
-  if (event.request.method === "POST" && url.pathname === "/share-target") {
+  if (event.request.method === "POST" && url.pathname === `${base}share-target`) {
     event.respondWith(
       (async () => {
         try {
@@ -45,7 +51,7 @@ self.addEventListener("fetch", (event) => {
           const shareCache = await caches.open(SHARE_CACHE);
           const combinedText = [title, text, sharedUrl].filter(Boolean).join("\n");
           await shareCache.put(
-            "/__shared_text__",
+            `${base}__shared_text__`,
             new Response(JSON.stringify({ text: combinedText }), {
               headers: { "Content-Type": "application/json" },
             })
@@ -54,7 +60,7 @@ self.addEventListener("fetch", (event) => {
           if (audioFile && typeof audioFile.arrayBuffer === "function") {
             const buf = await audioFile.arrayBuffer();
             await shareCache.put(
-              "/__shared_audio__",
+              `${base}__shared_audio__`,
               new Response(buf, {
                 headers: {
                   "Content-Type": audioFile.type || "audio/ogg",
@@ -64,9 +70,9 @@ self.addEventListener("fetch", (event) => {
             );
           }
         } catch {
-          // Ignore malformed share payloads and still land cleanly on app.
+          // Ignore malformed share payloads.
         }
-        return Response.redirect("/?shared=1", 303);
+        return Response.redirect(`${base}?shared=1`, 303);
       })()
     );
     return;
@@ -76,17 +82,19 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Large ONNX binaries are persisted in IndexedDB by ScamShieldEngine; avoid double-caching in CacheStorage.
+  if (!url.pathname.startsWith(base)) {
+    return;
+  }
+
   if (url.pathname.includes(".onnx")) {
     return;
   }
 
-  // Network-First for HTML navigations and manifest.json so deploys never serve stale index.html -> missing hashed chunks.
   const isNetworkFirst =
     event.request.mode === "navigate" ||
-    url.pathname === "/" ||
-    url.pathname === "/index.html" ||
-    url.pathname === "/models/manifest.json";
+    url.pathname === base ||
+    url.pathname === `${base}index.html` ||
+    url.pathname === `${base}models/manifest.json`;
 
   if (isNetworkFirst) {
     event.respondWith(
@@ -98,12 +106,11 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => caches.match(event.request).then((hit) => hit || caches.match("/index.html")))
+        .catch(() => caches.match(event.request).then((hit) => hit || caches.match(`${base}index.html`)))
     );
     return;
   }
 
-  // Cache-First for immutable hashed JS/CSS assets, icons, and WASM runtime.
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;

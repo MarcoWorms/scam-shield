@@ -15,6 +15,7 @@
     "build:web": "npm --workspace @scamshield/web run build",
     "build:extension": "npm --workspace @scamshield/extension run build",
     "deploy": "npm run icons && npm run build:web && npx --yes wrangler deploy",
+    "deploy:ghpages": "npm run icons && node scripts/deploy-gh-pages.mjs",
     "icons": "node scripts/generate-icons.mjs",
     "models:download": "node scripts/download-models.mjs",
     "models:install": "node scripts/install-models.mjs",

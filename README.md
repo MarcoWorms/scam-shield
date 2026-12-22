@@ -2,7 +2,7 @@
 
 **Local, privacy-preserving, 100% offline protection against text scams and AI-cloned voices — built for everyday people (especially parents and grandparents).**
 
-- **Live Offline App (Installable PWA with Both Trained Neural ONNX Models):** https://scamshield.a-mulher-do-padre-fun.workers.dev
+- **Live Offline App (Installable PWA with Both Trained Neural ONNX Models):** https://worms.io/scamshield/
 - **Open Apache-2.0 Weights & Chrome Extension Release (`v0.2.0`):** https://github.com/MarcoWorms/scam-shield/releases/tag/v0.2.0
 - **Open Model 1 in Colab (Multilingual Text Scam Detector):** https://colab.research.google.com/github/MarcoWorms/scam-shield/blob/main/training/notebooks/01_train_text_multilingual_g4.ipynb
 - **Open Model 2 in Colab (VoiceGuard Telephony & WhatsApp AI-Voice Detector):** https://colab.research.google.com/github/MarcoWorms/scam-shield/blob/main/training/notebooks/02_train_audio_deepfake_g4.ipynb
@@ -44,7 +44,7 @@ Full model cards and limitations live in [training/model_cards](training/model_c
 ## How Everyday Users Install & Use It
 
 ### 1. Phone & Desktop App (Zero-Friction Offline PWA)
-- Open https://scamshield.a-mulher-do-padre-fun.workers.dev and tap **Install ScamShield App** (or iPhone Safari → Share → **Add to Home Screen**).
+- Open https://worms.io/scamshield/ and tap **Install App** (or iPhone Safari → Share → **Add to Home Screen**).
 - Works **100% offline in airplane mode** once the models cache locally in IndexedDB.
 - **Android WhatsApp Share Integration:** Long-press a suspicious WhatsApp message or voice note → **Share → ScamShield**.
 - **Senior-Friendly Accessibility:** 1-tap **Read Aloud** voice verdict (EN/PT/ES), **`Aa+` Large Text**, inline risky-phrase highlighting, local **Family Safe Word & Trusted Contact** reminder, and **Copy Safe Summary for Family** (auto-defangs clickable phishing links).
@@ -63,7 +63,7 @@ npm run models:download   # Fetches Apache-2.0 ONNX weights from GitHub Release 
 npm test                  # Deterministic 7-language, typosquatting, tokenizer & audio feature tests
 npm run build             # Builds Offline PWA + Chrome/Edge Extension + store zip
 npm run dev               # Runs local PWA at http://127.0.0.1:5173
-npm run deploy            # Deploys Offline PWA to Cloudflare Workers Static Assets
+npm run deploy:ghpages  # Builds with /scamshield/ base path and deploys to https://worms.io/scamshield/
 ```
 
 Licensed under Apache-2.0.

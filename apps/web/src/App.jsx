@@ -70,11 +70,12 @@ export default function App() {
   const [sharedText, setSharedText] = useState("");
   const [sharedAudioFile, setSharedAudioFile] = useState(null);
 
+  const baseUrl = import.meta.env.BASE_URL || "/";
   const engine = useMemo(
     () =>
       new ScamShieldEngine({
-        modelsBaseUrl: "/models/",
-        wasmPaths: "/ort/",
+        modelsBaseUrl: `${baseUrl}models/`,
+        wasmPaths: `${baseUrl}ort/`,
         cacheHooks: {
           load: loadLocalArtifact,
           save: saveLocalArtifact,
@@ -83,7 +84,7 @@ export default function App() {
           setModelProgress(prog.percent >= 100 ? null : prog);
         },
       }),
-    []
+    [baseUrl]
   );
 
   const strings = getStrings(locale);
@@ -99,9 +100,9 @@ export default function App() {
       safeWord: initial.welcomeConfig.safeWord,
     });
     if (window.location.hash.includes("setup=")) {
-      window.history.replaceState({}, "", "/");
+      window.history.replaceState({}, "", baseUrl);
     }
-  }, [initial.welcomeConfig]);
+  }, [initial.welcomeConfig, baseUrl]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("large-text", largeText);
@@ -163,16 +164,16 @@ export default function App() {
     if (params.get("shared") !== "1" || !("caches" in window)) return;
     (async () => {
       const shareCache = await caches.open("scamshield-share-v1");
-      const audioRes = await shareCache.match("/__shared_audio__");
+      const audioRes = await shareCache.match(`${baseUrl}__shared_audio__`);
       if (audioRes) {
         const blob = await audioRes.blob();
         const name = decodeURIComponent(audioRes.headers.get("X-File-Name") || "shared-voice.ogg");
         setSharedAudioFile(new File([blob], name, { type: blob.type || "audio/ogg" }));
         setCheckMode("voice");
         setPage("check");
-        await shareCache.delete("/__shared_audio__");
+        await shareCache.delete(`${baseUrl}__shared_audio__`);
       }
-      const textRes = await shareCache.match("/__shared_text__");
+      const textRes = await shareCache.match(`${baseUrl}__shared_text__`);
       if (textRes) {
         const data = await textRes.json();
         if (data?.text) {
@@ -182,11 +183,11 @@ export default function App() {
             setPage("check");
           }
         }
-        await shareCache.delete("/__shared_text__");
+        await shareCache.delete(`${baseUrl}__shared_text__`);
       }
-      window.history.replaceState({}, "", "/");
+      window.history.replaceState({}, "", baseUrl);
     })();
-  }, []);
+  }, [baseUrl]);
 
   function handleSavePlan(nextPlan) {
     setFamilyPlan(nextPlan);

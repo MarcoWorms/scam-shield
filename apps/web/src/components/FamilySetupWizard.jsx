@@ -34,12 +34,13 @@ export default function FamilySetupWizard({
     [targetLocale, largeText, trustedContact, trustedPhone, safeWord]
   );
 
-  const origin =
+  const basePath = (import.meta.env.BASE_URL || "/").replace(/\/$/, "");
+  const siteBase =
     typeof window !== "undefined"
-      ? window.location.origin
-      : "https://scamshield.a-mulher-do-padre-fun.workers.dev";
+      ? `${window.location.origin}${basePath}`
+      : "https://worms.io/scamshield";
 
-  const setupUrl = useMemo(() => buildFamilySetupUrl(origin, setupConfig), [origin, setupConfig]);
+  const setupUrl = useMemo(() => buildFamilySetupUrl(siteBase, setupConfig), [siteBase, setupConfig]);
   const targetCopy = getSimpleCopy(targetLocale).parents;
   const whatsappHref = useMemo(() => {
     const msg = targetCopy.whatsappMsg(setupConfig.senderName || "Family", setupUrl);
