@@ -267,7 +267,10 @@ export class ScamShieldEngine {
       if (guard.benignNoticeDetected && neuralProbability < 0.75) {
         probability = Math.min(neuralProbability * 0.55, 0.28);
       } else if (guard.hasHardSignal) {
-        probability = Math.max(neuralProbability, Math.min(0.98, guard.score * 0.65 + neuralProbability * 0.45));
+        probability = Math.max(neuralProbability, guard.floorScore || 0, Math.min(0.98, guard.score * 0.65 + neuralProbability * 0.45));
+      } else if (guard.hasMoneyOrDataRequest) {
+        // Never allow a neural miss on casual/typo money or data requests to drop below Caution floor.
+        probability = Math.max(guard.floorScore || 0.60, neuralProbability * 0.6 + guard.score * 0.4);
       } else {
         probability = neuralProbability * 0.78 + guard.score * 0.22;
       }
@@ -275,7 +278,7 @@ export class ScamShieldEngine {
     probability = Number(Math.max(0, Math.min(0.995, probability)).toFixed(4));
 
     const verdict = resolveTextVerdict(probability, {
-      hasHardSignal: guard.hasHardSignal,
+      hasHardSignal: guard.hasHardSignal || guard.hasMoneyOrDataRequest,
       neuralActive: neuralProbability !== null,
       calibration: this.calibration,
     });

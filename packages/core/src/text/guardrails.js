@@ -70,11 +70,108 @@ function isOfficialDomain(host, brand) {
   return allowed.some((dom) => host === dom || host.endsWith(`.${dom}`));
 }
 
+// Typo-tolerant vocabulary buckets (checked with Levenshtein <= 1 for tokens length >= 5, exact/known variants for shorter)
+const REQUEST_VERBS = [
+  "send", "snd", "wire", "transfer", "pay", "lend", "borrow", "deposit", "share", "give", "reply", "confirm", "enter", "provide", "verify", "update", "install", "click", "open", "read",
+  "manda", "mandar", "mande", "envia", "enviar", "envie", "passa", "passar", "passe", "transfere", "transferir", "paga", "pagar", "pague", "empresta", "emprestar", "deposita", "depositar", "faz", "fazer", "informe", "informar", "confirma", "confirmar", "digita", "digitar", "foto", "tira",
+  "pasame", "pasa", "transfiere", "prestame", "prestar", "ingresa", "comparte",
+  "envoie", "envoyer", "virement", "donne", "confirmez", "schick", "uberweis", "uberweisen", "sende", "mandami", "bonifico", "bhejo", "batao",
+];
+
+const MONEY_OBJECTS = [
+  "money", "cash", "bucks", "dollar", "dollars", "euro", "euros", "real", "reais", "dinheiro", "grana", "valor", "pix", "pics", "pixx", "boleto", "conta", "fatura", "taxa", "tarifa",
+  "zelle", "venmo", "cashapp", "paypal", "bizum", "mbway", "iban", "bitcoin", "crypto", "usdt", "giftcard", "wire", "transfer", "transferencia", "deposito", "deposit", "invoice", "fee", "bill", "payment", "pagamento", "pago", "upi", "paytm", "gpay",
+  "uberweisung", "uberweisen", "sofortuberweisung", "virement", "bonifico", "prestamo", "emprestimo", "fianca", "fianza", "bail",
+];
+
+const SENSITIVE_DATA_OBJECTS = [
+  "password", "passcode", "senha", "contrasena", "clave", "motdepasse", "passwort",
+  "code", "codigo", "codice", "otp", "token", "pin", "cvv", "cvc",
+  "cpf", "cnpj", "ssn", "rg", "cnh", "dni", "curp", "nif", "passport", "passaporte", "pasaporte", "identity", "identidade", "documento",
+  "cartao", "tarjeta", "credit", "debit", "card", "bank", "banco", "agencia", "routing", "account", "login", "cadastro", "dados", "datos",
+  "anydesk", "teamviewer", "rustdesk", "quicksupport", "ultraviewer", "seed", "recovery", "wallet", "kyc",
+];
+
+const SHORT_EXACT_ONLY = new Set([
+  "pay", "pix", "otp", "pin", "cvv", "cvc", "cpf", "ssn", "rg", "cnh", "dni", "nif", "upi", "fee", "bill", "cash", "wire", "card", "bank", "code", "lend", "send", "snd", "give", "read", "faz", "zap", "kyc", "seed", "pics", "pixx", "bux", "iban", "usdt", "pago", "paga", "foto", "tira", "pasa", "open",
+]);
+
+function matchesWordList(token, wordList) {
+  if (!token || token.length < 2) return null;
+  for (const w of wordList) {
+    if (token === w) return w;
+    if (SHORT_EXACT_ONLY.has(w) || w.length < 5 || token.length < 4) continue;
+    if (Math.abs(token.length - w.length) <= 1 && levenshtein(token, w) === 1) {
+      return w;
+    }
+  }
+  return null;
+}
+
+function detectFuzzyMoneyOrDataRequest(searchable) {
+  const rawTokens = searchable.match(/[a-z0-9]+/g) || [];
+  const hasCurrencyOrAmount =
+    /(?:r\$|\$|€|£|₹)\s?\d+/.test(searchable) ||
+    /\b\d{2,5}\s*(?:real|reais|bucks|bux|dollar|dollars|dolares|euro|euros|pounds|pesos|no\s+pix|via\s+pix|pro\s+pix|de\s+pix|via\s+zelle|on\s+zelle|on\s+venmo|via\s+venmo|em\s+dinheiro)\b/i.test(searchable) ||
+    /\b(?:manda|mandar|mande|envia|enviar|passa|passar|empresta|emprestar|transfere|transferir|faz|fazer|send|wire|lend|venmo|zelle|pay|borrow|deposita|pasame|prestame)\s+(?:me\s+|pra\s+mim\s+|para\s+mim\s+|ai\s+|um\s+|uns\s+)?(?:r\$|\$|€|£)?\s*\d{2,}\b/i.test(searchable);
+
+  const verbHits = [];
+  const moneyHits = [];
+  const dataHits = [];
+
+  for (const tok of rawTokens) {
+    const v = matchesWordList(tok, REQUEST_VERBS);
+    if (v) verbHits.push({ token: tok, canonical: v });
+    const m = matchesWordList(tok, MONEY_OBJECTS);
+    if (m) moneyHits.push({ token: tok, canonical: m });
+    const d = matchesWordList(tok, SENSITIVE_DATA_OBJECTS);
+    if (d) dataHits.push({ token: tok, canonical: d });
+  }
+
+  // Also detect casual help/need phrasing without explicit transfer verbs ("preciso de 300", "need $200", "can you help me with 500")
+  const needMoneyPhrase =
+    /\b(need\s+(?:to\s+pay|\$?\d+|money|cash|help\s+paying)|preciso\s+(?:de\s+(?:r\$|\$)?\d+|de\s+dinheiro|pagar\s+uma?\s+(?:conta|boleto))|necesito\s+(?:dinero|\$?\d+|pagar\s+una?\s+cuenta)|consegue\s+(?:me\s+)?(?:ajudar|emprestar|mandar|fazer|pagar)|can\s+(?:you|u)\s+(?:help\s+me\s+(?:with|pay)|send|lend|wire|venmo|zelle|cashapp|pay)|could\s+(?:you|u)\s+(?:send|lend|wire|pay|share|give)|me\s+ajuda\s+com\s+(?:r\$|\$)?\d+|me\s+empresta|faz\s+um\s+(?:pix|pics|px)|fazer\s+um\s+(?:pix|pics|px)|pagar\s+(?:um|esse|este|meu)\s+boleto|pay\s+this\s+for\s+me)\b/i.test(searchable);
+
+  const needDataPhrase =
+    /\b(send\s+(?:me\s+)?(?:a\s+)?(?:pic|picture|photo)\s+of\s+(?:your|ur)\s+(?:id|card|passport|license|driver)|foto\s+d[eo]\s+(?:seu\s+|sua\s+)?(?:rg|cpf|cnh|cartao|documento|frente\s+e\s+verso)|foto\s+de\s+tu\s+(?:dni|tarjeta|documento|ine)|(?:me\s+)?(?:passa|manda|envia|informe|confirma|digita)\s+(?:o\s+|a\s+|os\s+|seu\s+|sua\s+|seus\s+)?(?:cpf|rg|cnh|senha|codigo|codgo|codig|numero\s+do\s+cartao|cartao|dados|token|chave|pin|cvv|agencia|conta|endereco|data\s+de\s+nascimento|nome\s+completo)|(?:share|send|give|read\s+(?:me\s+)?|reply\s+with|enter|confirm|verify|provide|what'?s)\s+(?:me\s+)?(?:your|ur|the)\s+(?:ssn|social\s+security|password|passcode|pin|cvv|card|credit\s+card|debit\s+card|bank\s+account|routing|login|code|otp|6[\s-]?digit\s*(?:code|number|pin)|id|passport|details|info|date\s+of\s+birth|full\s+name|address)|(?:pasame|enviame|ingresa|comparte|confirma)\s+(?:tu|el|la|los)\s+(?:dni|clave|contrasena|codigo|tarjeta|cvv|datos|cuenta|direccion|fecha\s+de\s+nacimiento)|numero\s+que\s+chegou\s+(?:por\s+sms|no\s+(?:seu\s+)?(?:celular|zap|whatsapp))|codigo\s+que\s+(?:chegou|caiu|recebeu)|(?:code|number)\s+that\s+(?:just\s+)?(?:arrived|came|was\s+sent)|sent\s+by\s+mistake.*(?:send|code|back)|mandei\s+(?:por\s+engano|sem\s+querer).*(?:codigo|volta|pix))\b/i.test(searchable);
+
+  const strongMoneyTokens = moneyHits.filter((h) =>
+    ["pix", "pics", "pixx", "zelle", "venmo", "cashapp", "boleto", "giftcard", "crypto", "bitcoin", "usdt", "wire", "iban", "bizum", "mbway", "upi", "paytm", "gpay", "uberweisung", "uberweisen", "sofortuberweisung", "virement", "bonifico", "money", "dinheiro", "grana", "cash", "bucks", "real", "reais", "dollar", "dollars", "euro", "euros", "transfer", "transferencia", "deposito", "deposit", "emprestimo", "prestamo"].includes(h.canonical)
+  );
+
+  const strongDataTokens = dataHits.filter((h) =>
+    ["password", "passcode", "senha", "contrasena", "clave", "motdepasse", "passwort", "otp", "cvv", "cvc", "cpf", "ssn", "cnh", "dni", "curp", "passport", "passaporte", "pasaporte", "cartao", "tarjeta", "anydesk", "teamviewer", "rustdesk", "quicksupport", "ultraviewer", "seed", "kyc", "codigo", "code", "codice", "token", "pin", "login", "routing", "dados", "datos"].includes(h.canonical)
+  );
+
+  const pastTensePaidBenign =
+    /\b(i\s+(?:already\s+)?paid|ja\s+paguei|ya\s+pague|don'?t\s+worry|nao\s+se\s+preocupe|no\s+te\s+preocupes|cost\s+\$?\d+|custa\s+r?\$?\d+|paid\s+for\s+dinner|split\s+the\s+bill\s+when\s+we\s+meet)\b/i.test(searchable) &&
+    !needMoneyPhrase &&
+    !needDataPhrase;
+
+  const isMoneyRequest =
+    !pastTensePaidBenign &&
+    (needMoneyPhrase ||
+      (verbHits.length > 0 && (strongMoneyTokens.length > 0 || hasCurrencyOrAmount)) ||
+      (strongMoneyTokens.some((h) => ["pix", "pics", "pixx", "zelle", "venmo", "cashapp", "giftcard", "bitcoin", "usdt", "wire", "boleto", "bizum", "mbway", "upi"].includes(h.canonical)) && hasCurrencyOrAmount));
+
+  const isDataRequest =
+    needDataPhrase ||
+    (verbHits.length > 0 && strongDataTokens.length > 0) ||
+    strongDataTokens.some((h) => ["anydesk", "teamviewer", "rustdesk", "quicksupport", "ultraviewer", "seed", "cvv", "cvc", "ssn"].includes(h.canonical));
+
+  return {
+    isMoneyRequest,
+    isDataRequest,
+    moneyEvidence: strongMoneyTokens.slice(0, 3).map((h) => h.token),
+    dataEvidence: strongDataTokens.slice(0, 3).map((h) => h.token),
+  };
+}
+
 const TACTIC_RULES = {
   urgency: [
     {
       weight: 0.45,
-      re: /\b(urgent|urgente|dringend|immediately|imediatamente|inmediatamente|immediatamente|sofort|tout\s+de\s+suite|right\s+now|agora\s+mesmo|ahora\s+mismo|act\s+now|actua\s+ya|aja\s+agora|final\s+notice|ultimo\s+aviso|aviso\s+final|dernier\s+avis|letzte\s+mahnung|last\s+chance|ultima\s+chance|deadline|expir(?:es|ing|a|ando|e)\s+(?:today|hoje|hoy|aujourd'?hui|heute|in\s+\d+)|within\s+\d+\s*(?:min|minutes|hour|hours|hrs)|em\s+\d+\s*(?:minutos|horas)|en\s+\d+\s*(?:minutos|horas)|innerhalb\s+von\s+\d+\s*(?:minuten|stunden))\b/i,
+      re: /\b(urgent|urgente|dringend|immediately|imediatamente|inmediatamente|immediatamente|sofort|tout\s+de\s+suite|right\s+now|agora\s+mesmo|ahora\s+mismo|rapidinho|rapido|act\s+now|actua\s+ya|aja\s+agora|final\s+notice|ultimo\s+aviso|aviso\s+final|dernier\s+avis|letzte\s+mahnung|last\s+chance|ultima\s+chance|deadline|expir(?:es|ing|a|ando|e)\s+(?:today|hoje|hoy|aujourd'?hui|heute|in\s+\d+)|within\s+\d+\s*(?:min|minutes|hour|hours|hrs)|em\s+\d+\s*(?:minutos|horas)|en\s+\d+\s*(?:minutos|horas)|innerhalb\s+von\s+\d+\s*(?:minuten|stunden))\b/i,
     },
     {
       weight: 0.42,
@@ -88,25 +185,25 @@ const TACTIC_RULES = {
   authority_or_impersonation: [
     {
       weight: 0.45,
-      re: /\b(hi\s+(?:mom|mum|dad|grandma|grandpa)|oi\s+(?:mae|pai|vo|vovo)|hola\s+(?:mama|papa|abuela|abuelo)|hallo\s+(?:mama|papa|oma|opa)|coucou\s+(?:maman|papa)|ciao\s+(?:mamma|papa)|new\s+(?:phone|number)|troquei\s+de\s+numero|numero\s+novo|cambie\s+de\s+numero|neue\s+nummer|nouveau\s+numero|nuovo\s+numero|my\s+phone\s+(?:broke|fell|was\s+stolen)|meu\s+celular\s+(?:quebrou|caiu|foi\s+roubado)|mi\s+telefono\s+se\s+rompio|mein\s+handy\s+ist\s+kaputt|mon\s+telephone\s+est\s+casse)\b/i,
+      re: /\b(hi\s+(?:mom|mum|dad|grandma|grandpa)|hey\s+(?:mom|mum|dad|grandma|grandpa)|oi\s+(?:mae|pai|vo|vovo)|ola\s+(?:mae|pai)|hola\s+(?:mama|papa|abuela|abuelo)|hallo\s+(?:mama|papa|oma|opa)|coucou\s+(?:maman|papa)|ciao\s+(?:mamma|papa)|new\s+(?:phone|number)|troquei\s+de\s+numero|numero\s+novo|cambie\s+de\s+numero|neue\s+nummer|nouveau\s+numero|nuovo\s+numero|my\s+(?:phone|fone)\s+(?:broke|fell|was\s+stolen)|meu\s+(?:celular|telefone)\s+(?:quebrou|caiu|foi\s+roubado)|mi\s+telefono\s+se\s+rompio|mein\s+handy\s+ist\s+kaputt|mon\s+telephone\s+est\s+casse)\b/i,
     },
     {
       weight: 0.40,
-      re: /\b(fraud\s+department|security\s+team|central\s+de\s+seguranca|departamento\s+de\s+fraude|suporte\s+tecnico|tech\s+support|customer\s+protection|irs|hmrc|receita\s+federal|policia\s+federal|social\s+security|ministerio|tax\s+office|customs\s+office|alfandega|aduana|correios|la\s+poste|ameli|crit'?air|dhl\s+zoll|poste\s+italiane|banco\s+central|bank\s+manager|gerente\s+do\s+banco|police\s+officer|rbi|cbi|cyber\s+cell|kyc\s+department)\b/i,
+      re: /\b(fraud\s+department|security\s+team|central\s+de\s+seguranca|departamento\s+de\s+fraude|suporte\s+tecnico|tech\s+support|customer\s+protection|irs|hmrc|receita\s+federal|policia\s+federal|social\s+security|ministerio|tax\s+office|customs\s+office|alfandega|aduana|correios|la\s+poste|ameli|crit'?air|dhl\s+zoll|poste\s+italiane|banco\s+central|bank\s+manager|gerente\s+do\s+banco|police\s+officer|rbi|cbi|cyber\s+cell|kyc\s+department|atendimento\s+do\s+banco)\b/i,
     },
     {
       weight: 0.35,
-      re: /\b(this\s+is\s+(?:your\s+)?(?:bank|ceo|boss|director|grandson|daughter|son)|sou\s+eu|aqui\s+e\s+da\s+central|habla\s+el\s+banco)\b/i,
+      re: /\b(this\s+is\s+(?:your\s+)?(?:bank|ceo|boss|director|grandson|daughter|son)|sou\s+eu|aqui\s+e\s+da\s+(?:central|loja|seguranca)|habla\s+el\s+banco)\b/i,
     },
   ],
   payment_or_transfer: [
     {
-      weight: 0.50,
-      re: /\b(send\s+(?:money|funds|cash|payment|me\s+(?:\$|€|£|r\$|\d+))|wire\s+(?:transfer|money|funds|me|\$|€|£|\d+)|transfer\s+(?:money|funds|\$|€|£|r\$|\d+)|sofortuberweisung|uberweisung|virement\s+(?:bancaire|immediat)|bonifico\s+(?:urgente|istantaneo)|gift\s+card|itunes\s+card|google\s+play\s+card|steam\s+card|crypto|bitcoin|usdt|wallet\s+address|transfer(?:ir|encia)\s+(?:via\s+)?pix|faz(?:er)?\s+um\s+pix|chave\s+pix|pague\s+(?:a\s+)?taxa|taxa\s+alfandegaria|customs\s+fee|delivery\s+fee|frais\s+de\s+(?:livraison|douane)|release\s+fee|pay\s+(?:now|the\s+fee|this\s+bill)|boleto\s+urgente|depositar\s+ahora|deposita\s+ahora|bizum|zelle|cash\s*app|venmo|western\s+union|moneygram|upi\s+transfer|paytm|gpay\s+bhejo)\b/i,
+      weight: 0.55,
+      re: /\b(send\s+(?:money|funds|cash|payment|me\s+(?:\$|€|£|r\$|\d+))|wire\s+(?:transfer|money|funds|me|\$|€|£|\d+)|transfer\s+(?:money|funds|\$|€|£|r\$|\d+)|sofortuberweisung|uberweisung|virement\s+(?:bancaire|immediat)|bonifico\s+(?:urgente|istantaneo)|gift\s+card|itunes\s+card|google\s+play\s+card|steam\s+card|crypto|bitcoin|usdt|wallet\s+address|transfer(?:ir|encia)\s+(?:via\s+)?pix|faz(?:er)?\s+um\s+(?:pix|pics|px)|chave\s+pix|no\s+pix|via\s+pix|pague\s+(?:a\s+)?taxa|taxa\s+alfandegaria|customs\s+fee|delivery\s+fee|frais\s+de\s+(?:livraison|douane)|release\s+fee|pay\s+(?:now|the\s+fee|this\s+bill|this\s+for\s+me)|pagar\s+(?:um|esse|este|meu)\s+boleto|boleto\s+urgente|depositar\s+ahora|deposita\s+ahora|bizum|mbway|zelle|cash\s*app|venmo|western\s+union|moneygram|upi\s+transfer|paytm|gpay\s+bhejo)\b/i,
     },
     {
-      weight: 0.38,
-      re: /\b(pay\s+my\s+bill|pagar\s+uma\s+conta\s+pra\s+mim|te\s+devolvo\s+amanha|pay\s+you\s+back\s+tomorrow|te\s+lo\s+devuelvo\s+manana|zahle\s+es\s+morgen\s+zuruck|bail\s+money|fianca|fianza|kaution|resgate|ransom|refund\s+overpayment|reembolso\s+pendente)\b/i,
+      weight: 0.45,
+      re: /\b(pay\s+my\s+bill|pagar\s+uma\s+conta\s+pra\s+mim|me\s+empresta|lend\s+me|borrow\s+\$?\d+|te\s+devolvo\s+amanha|pay\s+you\s+back|te\s+lo\s+devuelvo|zahle\s+es\s+morgen\s+zuruck|bail\s+money|fianca|fianza|kaution|resgate|ransom|refund\s+overpayment|reembolso\s+pendente|sent\s+too\s+much.*back)\b/i,
     },
     { weight: 0.30, re: /(?:r\$|\$|€|£|₹)\s?\d{2,}(?:[.,]\d{2,3})*/i },
   ],
@@ -114,7 +211,7 @@ const TACTIC_RULES = {
     {
       weight: 0.65,
       hard: true,
-      re: /\b(share\s+(?:the\s+|your\s+)?(?:code|otp|pin|tan)|send\s+(?:me\s+)?(?:the\s+|your\s+)?(?:6[\s-]?digit|verification|security|sms|whatsapp|tan)\s*code|read\s+(?:me\s+)?the\s+code|passa\s+o\s+codigo|me\s+manda\s+o\s+codigo|envie\s+o\s+codigo|codigo\s+de\s+(?:6\s+digitos|verificacao|seguranca)\s+(?:por\s+favor|aqui|para\s+mim)|pasame\s+el\s+codigo|enviame\s+el\s+codigo|donne[- ]?moi\s+le\s+code|schick\s+mir\s+den\s+(?:code|tan)|mandami\s+il\s+codice|otp\s+(?:batao|bhejo|share))\b/i,
+      re: /\b(share\s+(?:the\s+|your\s+|ur\s+)?(?:code|otp|pin|tan)|send\s+(?:me\s+)?(?:the\s+|your\s+|ur\s+)?(?:6[\s-]?digit|verification|security|sms|whatsapp|tan)\s*(?:code|number)|read\s+(?:me\s+)?(?:the\s+)?(?:6[\s-]?digit\s+)?(?:code|number)|passa\s+o\s+cod\w*|me\s+manda\s+o\s+cod\w*|envie?\s+o\s+cod\w*|codigo\s+que\s+chegou|numero\s+que\s+chegou|pasame\s+el\s+cod\w*|enviame\s+el\s+cod\w*|donne[- ]?moi\s+le\s+code|schick\s+mir\s+den\s+(?:code|tan)|mandami\s+il\s+codice|otp\s+(?:batao|bhejo|share))\b/i,
     },
     {
       weight: 0.72,
@@ -122,9 +219,9 @@ const TACTIC_RULES = {
       re: /\b(anydesk|teamviewer|rustdesk|quicksupport|ultraviewer|screen\s+sharing\s+app|instale\s+o\s+aplicativo\s+de\s+suporte|remote\s+access\s+app|seed\s+phrase|recovery\s+phrase|12\s+words|24\s+words|frase\s+semente|chave\s+privada|private\s+key)\b/i,
     },
     {
-      weight: 0.55,
+      weight: 0.60,
       hard: true,
-      re: /\b(confirm\s+(?:your\s+)?(?:password|pin|card\s+number|cvv|ssn|cpf|bank\s+login)|enter\s+your\s+(?:password|pin|card|bank\s+details)|informe\s+(?:sua\s+)?(?:senha|cvv|numero\s+do\s+cartao|token)|ingresa\s+tu\s+(?:contrasena|clave|tarjeta|cvv)|confirmez\s+votre\s+(?:carte|mot\s+de\s+passe)|daten\s+bestatigen|verify\s+your\s+(?:identity|account|card|kyc)\s+(?:now|here|immediately))\b/i,
+      re: /\b((?:confirm|enter|send|share|give|provide|reply\s+with)\s+(?:your|ur|me\s+your)?\s*(?:password|passw\w*|pin|card\s+number|credit\s+card|debit\s+card|cvv|ssn|social\s+security|cpf|bank\s+login|bank\s+account|routing\s+number|id|passport)|(?:informe|passa|manda|envia|confirma|digita)\s+(?:sua?|seu|seus|o|a)?\s*(?:senha|senh\w*|cvv|numero\s+do\s+cartao|cartao|cpf|rg|cnh|dados\s+bancarios|dados\s+pessoais|token)|(?:ingresa|pasame|envia|confirma)\s+(?:tu|tus)?\s*(?:contrasena|clave|tarjeta|cvv|dni|datos)|confirmez\s+votre\s+(?:carte|mot\s+de\s+passe)|daten\s+bestatigen|verify\s+your\s+(?:identity|account|card|kyc))\b/i,
     },
   ],
   secrecy_or_isolation: [
@@ -134,8 +231,8 @@ const TACTIC_RULES = {
       re: /\b(don'?t\s+tell\s+(?:anyone|anybody|dad|mom|mum|grandpa|grandma|your\s+(?:family|bank|husband|wife|kids|dad|mom))|do\s+not\s+(?:tell|inform|hang\s+up)|keep\s+this\s+(?:secret|confidential|between\s+us)|stay\s+on\s+the\s+(?:line|phone)|nao\s+cont[ea]\s+(?:para\s+|pro\s+|pra\s+)?(?:ninguem|pai|mae|familia)|nao\s+desligue|mantenha\s+em\s+sigilo|segredo\s+de\s+justica|no\s+se\s+lo\s+digas\s+a\s+(?:nadie|papa|mama|tu\s+familia)|no\s+cuelgues|mantengalo\s+en\s+secreto|ne\s+le\s+dis\s+a\s+personne|sag\s+es\s+niemandem|non\s+dirlo\s+a\s+nessuno|kisi\s+ko\s+mat\s+batana)\b/i,
     },
     {
-      weight: 0.35,
-      re: /\b(switch\s+to\s+(?:whatsapp|telegram|signal)|me\s+chama\s+no\s+(?:whatsapp|telegram)|move\s+our\s+chat\s+to\s+telegram|falar\s+somente\s+por\s+aqui)\b/i,
+      weight: 0.38,
+      re: /\b(switch\s+to\s+(?:whatsapp|telegram|signal)|me\s+chama\s+no\s+(?:whatsapp|telegram)|move\s+(?:our\s+chat\s+)?to\s+telegram|(?:no|pelo|via|on)\s+telegram|falar\s+somente\s+por\s+aqui)\b/i,
     },
   ],
   too_good_to_be_true: [
@@ -144,8 +241,8 @@ const TACTIC_RULES = {
       re: /\b(you\s+(?:have\s+)?won|voce\s+(?:ganhou|foi\s+sorteado|foi\s+premiado)|has\s+ganado|felicidades\s+ganaste|vous\s+avez\s+gagne|sie\s+haben\s+gewonnen|hai\s+vinto|lottery|loteria|sweepstakes|claim\s+your\s+(?:prize|reward|bonus|inheritance)|resgate\s+seu\s+(?:premio|bonus|saldo)|reclama\s+tu\s+premio|unclaimed\s+(?:funds|inheritance)|heranca\s+milionaria)\b/i,
     },
     {
-      weight: 0.48,
-      re: /\b(guaranteed\s+(?:profit|return|income)|lucro\s+garantido|retorno\s+garantido|ganancia\s+garantizada|double\s+your\s+(?:money|bitcoin|crypto)|dobre\s+seu\s+dinheiro|earn\s+(?:\$|r\$|€)?\d+\s*(?:per\s+day|daily|por\s+dia)\s+(?:from\s+home|liking\s+videos|curtindo\s+videos)|part[\s-]?time\s+online\s+job.*whatsapp|trabalho\s+online.*avaliando|ganhe\s+dinheiro\s+curtindo)\b/i,
+      weight: 0.55,
+      re: /\b(guaranteed\s+(?:profit|return|income)|steady\s+returns|lucro\s+garantido|retorno\s+garantido|ganancia\s+garantizada|double\s+your\s+(?:money|bitcoin|crypto)|dobre\s+seu\s+dinheiro|(?:earn|pagamos|ganhe)\s+(?:\$|r\$|€)?\s*\d+\s*(?:per\s+day|daily|por\s+dia)|avaliando\s+produtos|curtindo\s+videos|part[\s-]?time\s+online\s+job.*(?:whatsapp|telegram)|trabalho\s+online.*(?:avaliando|telegram|whatsapp))\b/i,
     },
   ],
 };
@@ -216,7 +313,9 @@ export function analyzeTextGuardrails(rawText = "") {
   if (!cleaned) {
     return {
       score: 0,
+      floorScore: 0,
       hasHardSignal: false,
+      hasMoneyOrDataRequest: false,
       tactics: Object.fromEntries(TACTIC_IDS.map((id) => [id, 0])),
       evidence: [],
       urls: [],
@@ -257,20 +356,6 @@ export function analyzeTextGuardrails(rawText = "") {
   }
   tactics.suspicious_link = Number(Math.min(1, maxUrlScore).toFixed(3));
 
-  const activeTactics = TACTIC_IDS.filter((id) => tactics[id] >= 0.3);
-  const topScores = Object.values(tactics).sort((a, b) => b - a);
-  const primary = topScores[0] || 0;
-  const secondary = topScores[1] || 0;
-  const tertiary = topScores[2] || 0;
-
-  let combined = primary * 0.58 + secondary * 0.32 + tertiary * 0.18;
-  if (activeTactics.length >= 2) combined += 0.12;
-  if (activeTactics.length >= 3) combined += 0.12;
-  if (tactics.authority_or_impersonation >= 0.35 && tactics.payment_or_transfer >= 0.3) combined += 0.18;
-  if (tactics.urgency >= 0.35 && tactics.suspicious_link >= 0.35) combined += 0.18;
-  if (tactics.urgency >= 0.35 && tactics.credential_or_otp >= 0.45) combined += 0.2;
-  if (hasHardSignal) combined = Math.max(combined, 0.72);
-
   const benignNoticeDetected =
     BENIGN_SECURITY_NOTICE_RE.test(searchable) &&
     tactics.suspicious_link < 0.35 &&
@@ -278,14 +363,66 @@ export function analyzeTextGuardrails(rawText = "") {
     tactics.secrecy_or_isolation < 0.3 &&
     tactics.credential_or_otp < 0.5;
 
+  // Typo-tolerant catch-all for ANY request for money or personal/financial data (even without urgency!)
+  const fuzzy = detectFuzzyMoneyOrDataRequest(searchable);
+  if (!benignNoticeDetected && fuzzy.isMoneyRequest) {
+    tactics.payment_or_transfer = Math.max(tactics.payment_or_transfer, 0.58);
+    for (const tok of fuzzy.moneyEvidence) {
+      if (!evidence.some((e) => e.excerpt.toLowerCase().includes(tok))) {
+        evidence.push({ tactic: "payment_or_transfer", excerpt: tok, hard: false });
+      }
+    }
+  }
+  if (!benignNoticeDetected && fuzzy.isDataRequest) {
+    tactics.credential_or_otp = Math.max(tactics.credential_or_otp, 0.65);
+    hasHardSignal = true;
+    for (const tok of fuzzy.dataEvidence) {
+      if (!evidence.some((e) => e.excerpt.toLowerCase().includes(tok))) {
+        evidence.push({ tactic: "credential_or_otp", excerpt: tok, hard: true });
+      }
+    }
+  }
+
+  const activeTactics = TACTIC_IDS.filter((id) => tactics[id] >= 0.3);
+  const topScores = Object.values(tactics).sort((a, b) => b - a);
+  const primary = topScores[0] || 0;
+  const secondary = topScores[1] || 0;
+  const tertiary = topScores[2] || 0;
+
+  let combined = primary * 0.58 + secondary * 0.32 + tertiary * 0.18;
+  if (activeTactics.length >= 2) combined += 0.14;
+  if (activeTactics.length >= 3) combined += 0.12;
+  if (tactics.authority_or_impersonation >= 0.35 && tactics.payment_or_transfer >= 0.3) combined += 0.22;
+  if (tactics.urgency >= 0.35 && tactics.suspicious_link >= 0.35) combined += 0.18;
+  if (tactics.urgency >= 0.35 && tactics.credential_or_otp >= 0.45) combined += 0.2;
+  if (hasHardSignal) combined = Math.max(combined, 0.74);
+
+  // Zero-miss floor: ANY request for money or personal/account data is ALWAYS at least Caution (0.60),
+  // and Likely Scam (0.76+) when requesting sensitive credentials/IDs or paired with any second signal.
+  const hasMoneyOrDataRequest =
+    !benignNoticeDetected &&
+    (fuzzy.isMoneyRequest ||
+      fuzzy.isDataRequest ||
+      tactics.payment_or_transfer >= 0.45 ||
+      tactics.credential_or_otp >= 0.5);
+
+  let floorScore = 0;
+  if (hasMoneyOrDataRequest) {
+    floorScore = hasHardSignal || activeTactics.length >= 2 ? 0.76 : 0.60;
+    combined = Math.max(combined, floorScore);
+  }
+
   if (benignNoticeDetected) {
     combined = Math.min(combined, 0.18);
+    floorScore = 0;
     hasHardSignal = false;
   }
 
   return {
     score: Number(Math.max(0, Math.min(0.99, combined)).toFixed(4)),
+    floorScore,
     hasHardSignal,
+    hasMoneyOrDataRequest,
     tactics,
     evidence: evidence.slice(0, 10),
     urls,

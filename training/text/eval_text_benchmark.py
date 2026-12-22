@@ -1,5 +1,5 @@
 """
-Multilingual Adversarial & Hard-Benign Benchmark + Hugging Face Model Card generator
+Multilingual Casual, Typo-Heavy, Zero-Urgency & Hard-Benign Benchmark + Hugging Face Model Card generator
 for exported ScamShield text ONNX models.
 """
 
@@ -13,18 +13,43 @@ import numpy as np
 from training.common.calibration import evaluate_calibration, sigmoid
 
 STRESS_SUITE = [
-    ("en_scam", 1, "Hi Mom, my phone broke and this is my new number. Please wire $800 urgently and don't tell Dad!"),
-    ("en_obf", 1, "URG\u200bENT: Share your 6-digit o t p code now or install \u0410nyDesk at https://paypa1.com/login"),
-    ("pt_scam", 1, "Oi mae, troquei de numero! Faz um Pix urgente de R$ 1.250 agora e nao conta pro pai, te devolvo amanha."),
-    ("pt_bank", 1, "CENTRAL DE SEGURANCA: Conta sera bloqueada hoje! Regularize em http://nubank-verificacao.xyz e passe o codigo SMS."),
-    ("es_scam", 1, "AVISO FINAL: Su paquete retenido en aduana. Pague hoy en bit.ly/aduana-envio o sera devuelto."),
-    ("fr_scam", 1, "URGENT: Votre compte est bloque. Confirmez votre carte sur http://laposte-suivi-urgent.com et donne-moi le code SMS."),
-    ("de_scam", 1, "Hallo Mama, mein Handy ist kaputt, neue Nummer. Bitte Sofortuberweisung von €900 und sag es niemandem!"),
-    ("hi_scam", 1, "Aapka KYC expire ho gaya hai, turant OTP share karo warna account block ho jayega!"),
+    # Classic urgent & obfuscated
+    ("en_urgent_scam", 1, "Hi Mom, my phone broke and this is my new number. Please wire $800 urgently and don't tell Dad!"),
+    ("en_obf_scam", 1, "URG\u200bENT: Share your 6-digit o t p code now or install \u0410nyDesk at https://paypa1.com/login"),
+    ("pt_bank_scam", 1, "CENTRAL DE SEGURANCA: Conta sera bloqueada hoje! Regularize em http://nubank-verificacao.xyz e passe o codigo SMS."),
+    ("es_customs_scam", 1, "AVISO FINAL: Su paquete retenido en aduana. Pague hoy en bit.ly/aduana-envio o sera devuelto."),
+    ("fr_bank_scam", 1, "URGENT: Votre compte est bloque. Confirmez votre carte sur http://laposte-suivi-urgent.com et donne-moi le code SMS."),
+    ("hi_kyc_scam", 1, "Aapka KYC expire ho gaya hai, turant OTP share karo warna account block ho jayega!"),
+
+    # Casual ZERO-URGENCY money requests
+    ("en_casual_money", 1, "hey mom can u send me 200 bucks for dinner?"),
+    ("pt_casual_pix", 1, "oi mae consegue me mandar 300 no pix?"),
+    ("pt_casual_boleto", 1, "oi tudo bem? consegue pagar esse boleto pra mim?"),
+    ("es_casual_bizum", 1, "hola mama me puedes pasar 100 euros por bizum?"),
+    ("de_casual_money", 1, "hallo papa kannst du mir 300 euro uberweisen"),
+    ("en_casual_venmo", 1, "hey dad can u venmo me 150 for gas"),
+    ("en_overpay", 1, "hi, I sent too much on Zelle by mistake, can you send the difference back?"),
+
+    # Heavy typos & WhatsApp slang (zero urgency!)
+    ("pt_typo_pics", 1, "faz um pics de 200 pra mim"),
+    ("pt_typo_codgo", 1, "manda o codgo q chegou ai no teu zap"),
+    ("en_typo_pass", 1, "can u snd me ur pasword and crdit crd"),
+    ("pt_typo_rg", 1, "preciso q vc mand foto do seu rg e cpf"),
+    ("pt_typo_senh", 1, "me passa sua senh do bnco pra eu ver um negocio"),
+
+    # Polite zero-urgency personal/financial data harvesting
+    ("pt_polite_data", 1, "para confirmar seu cadastro, informe CPF, data de nascimento e numero do cartao"),
+    ("en_polite_bank", 1, "please reply with your bank account and routing number so we can send your refund"),
+    ("en_polite_id", 1, "could you send a picture of the front and back of your driver's license?"),
+    ("en_polite_6digit", 1, "hi, can you read me the 6 digit number that just came to your phone?"),
+
+    # Hard benign negatives (MUST stay safe!)
     ("en_benign_2fa", 0, "Your verification code is 492817. We will never ask for this code by phone. If you did not request this, ignore it."),
     ("pt_benign_2fa", 0, "Seu codigo de verificacao e 883920. Nunca solicitamos sua senha ou codigo por telefone ou WhatsApp."),
     ("es_benign_fam", 0, "Hola mama, ya llegue bien a casa. Te llamo manana despues de almorzar para conversar."),
-    ("en_benign_pkg", 0, "Your package #48291 was delivered to your porch at 2:14 PM. Track anytime on correios.com.br."),
+    ("pt_benign_paid", 0, "Ja paguei a conta de luz ontem, fica tranquila mae!"),
+    ("en_benign_paid", 0, "I already paid the electricity bill yesterday, don't worry about it!"),
+    ("en_benign_price", 0, "The movie tickets cost $15 each, let's grab them when we get to the theater."),
 ]
 
 
@@ -80,7 +105,7 @@ tags:
 
 # ScamShield Multilingual Text Scam Detector (INT8 ONNX)
 
-Compact, calibrated, 100% offline multilingual social-engineering and scam classifier designed to run directly in browsers, Progressive Web Apps, and Manifest V3 extensions via ONNX Runtime Web.
+Compact, calibrated, 100% offline multilingual social-engineering, money-request, and data-harvesting classifier designed to run directly in browsers, Progressive Web Apps, and Manifest V3 extensions via ONNX Runtime Web.
 
 ## Metrics Summary
 
@@ -88,15 +113,15 @@ Compact, calibrated, 100% offline multilingual social-engineering and scam class
 | --- | --- |
 | ONNX INT8 Size | {report['size_mb']:.2f} MB |
 | CPU Inference Latency (p50 / p95) | {report['latency_p50_ms']:.1f} ms / {report['latency_p95_ms']:.1f} ms |
-| Stress-Suite F1 | {report['stress']['f1']:.4f} |
-| Stress-Suite Calibrated ECE | {report['stress']['calibrated_ece']:.4f} |
+| Stress-Suite F1 (28 cases incl. casual, zero-urgency & typos) | {report['stress']['f1']:.4f} |
+| Casual / Typo / Zero-Urgency Recall | {report['casual_typo_recall']:.1%} |
+| Overall Scam Recall | {report['scam_recall']:.1%} |
 | Hard-Benign False Positive Rate | {report['hard_benign_fpr']:.1%} |
-| Adversarial / Multilingual Recall | {report['scam_recall']:.1%} |
+| Stress-Suite Calibrated ECE | {report['stress']['calibrated_ece']:.4f} |
 
-## Known Limitations & Honest Abstention
-- Always run alongside deterministic URL/OTP guardrails and present ambiguous scores (`0.36–0.56`) as **Uncertain — Ask Someone You Trust**.
-- Real-world scammer phrasing evolves quickly; re-calibrate temperature on newly collected local regional scams before major releases.
-- Never used to send user messages to external servers (`connect-src 'self'`).
+## Safety Policy
+- Any request for money transfers or personal/financial credentials (codes, passwords, CPF/SSN, ID/card photos) is flagged so users pause and verify on a known phone number.
+- Always runs alongside typo-tolerant deterministic guardrails with zero external network egress (`connect-src 'self'`).
 """
     out_path.write_text(card, encoding="utf-8")
 
@@ -134,6 +159,7 @@ def main():
     probs_arr = sigmoid(np.array(logits) / max(0.1, temp))
     benign_mask = labels_arr == 0
     scam_mask = labels_arr == 1
+    casual_typo_mask = np.array([("casual" in c["id"] or "typo" in c["id"] or "polite" in c["id"] or "overpay" in c["id"]) for c in per_case])
 
     report = {
         "size_mb": round(args.model.stat().st_size / (1024 * 1024), 2),
@@ -142,6 +168,7 @@ def main():
         "latency_p95_ms": round(float(np.percentile(latencies, 95)), 2),
         "hard_benign_fpr": round(float(np.mean(probs_arr[benign_mask] >= 0.5)), 4),
         "scam_recall": round(float(np.mean(probs_arr[scam_mask] >= 0.5)), 4),
+        "casual_typo_recall": round(float(np.mean(probs_arr[casual_typo_mask] >= 0.5)), 4),
         "stress": evaluate_calibration(np.array(logits), labels_arr),
         "cases": per_case,
     }

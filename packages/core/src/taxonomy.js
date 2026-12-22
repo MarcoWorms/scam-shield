@@ -64,7 +64,7 @@ export function calibrateLogit(logit, temperature = 1.0) {
 }
 
 export function resolveTextVerdict(probability, { hasHardSignal = false, neuralActive = false, calibration = DEFAULT_CALIBRATION } = {}) {
-  if (probability >= calibration.scamHighThreshold || (hasHardSignal && probability >= 0.62)) {
+  if (probability >= calibration.scamHighThreshold) {
     return VERDICTS.LIKELY_SCAM;
   }
   if (probability >= calibration.scamCautionThreshold) {
