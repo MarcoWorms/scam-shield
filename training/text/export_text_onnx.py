@@ -92,9 +92,9 @@ def main():
     backbone = ckpt["backbone"]
     tokenizer = AutoTokenizer.from_pretrained(args.checkpoint.parent / "tokenizer")
 
-    model = MultiTaskScamClassifier(backbone)
+    model = MultiTaskScamClassifier(backbone, for_export=True)
     model.load_state_dict(ckpt["state_dict"])
-    model.eval()
+    model.float().eval()
 
     new_vocab = prune_vocab_byte_safe(model, tokenizer, args.corpus, args.prune_vocab)
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -108,10 +108,7 @@ def main():
     dummy_ids = torch.randint(0, len(new_vocab), (1, 32), dtype=torch.long)
     dummy_mask = torch.ones((1, 32), dtype=torch.long)
 
-    torch.onnx.export(
-        model,
-        (dummy_ids, dummy_mask),
-        str(fp32_path),
+    export_kwargs = dict(
         export_params=True,
         opset_version=17,
         do_constant_folding=True,
@@ -124,6 +121,10 @@ def main():
             "tactic_logits": {0: "batch"},
         },
     )
+    try:
+        torch.onnx.export(model, (dummy_ids, dummy_mask), str(fp32_path), dynamo=False, **export_kwargs)
+    except TypeError:
+        torch.onnx.export(model, (dummy_ids, dummy_mask), str(fp32_path), **export_kwargs)
 
     quantize_dynamic(str(fp32_path), str(int8_path), weight_type=QuantType.QUInt8)
     fp32_path.unlink(missing_ok=True)

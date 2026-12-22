@@ -27,10 +27,7 @@ def main():
     int8_path = args.output_dir / "voiceguard_int8.onnx"
 
     dummy = torch.randn(1, 2, 64, 401, dtype=torch.float32)
-    torch.onnx.export(
-        model,
-        dummy,
-        str(fp32_path),
+    export_kwargs = dict(
         export_params=True,
         opset_version=17,
         do_constant_folding=True,
@@ -38,6 +35,10 @@ def main():
         output_names=["spoof_logit"],
         dynamic_axes={"features": {0: "batch"}, "spoof_logit": {0: "batch"}},
     )
+    try:
+        torch.onnx.export(model, dummy, str(fp32_path), dynamo=False, **export_kwargs)
+    except TypeError:
+        torch.onnx.export(model, dummy, str(fp32_path), **export_kwargs)
 
     quantize_dynamic(str(fp32_path), str(int8_path), weight_type=QuantType.QUInt8)
     fp32_path.unlink(missing_ok=True)

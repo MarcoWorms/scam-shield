@@ -15,10 +15,19 @@ from training.common.taxonomy import TACTIC_IDS
 class MultiTaskScamClassifier(nn.Module):
     """mmBERT-small (or any HF encoder) with joint scam logit + 7 tactic logits."""
 
-    def __init__(self, backbone_name: str, num_tactics: int = len(TACTIC_IDS), dropout: float = 0.15):
+    def __init__(self, backbone_name: str, num_tactics: int = len(TACTIC_IDS), dropout: float = 0.15, for_export: bool = False):
         super().__init__()
         self.config = AutoConfig.from_pretrained(backbone_name)
-        self.encoder = AutoModel.from_pretrained(backbone_name, config=self.config)
+        if hasattr(self.config, "reference_compile"):
+            self.config.reference_compile = False
+        if hasattr(self.config, "use_cache"):
+            self.config.use_cache = False
+        load_kwargs = {"config": self.config}
+        if for_export:
+            self.config._attn_implementation = "eager"
+            load_kwargs["attn_implementation"] = "eager"
+            load_kwargs["torch_dtype"] = torch.float32
+        self.encoder = AutoModel.from_pretrained(backbone_name, **load_kwargs)
         hidden = self.config.hidden_size
         self.drop = nn.Dropout(dropout)
         self.scam_head = nn.Linear(hidden, 1)

@@ -105,34 +105,44 @@ def load_audio_datasets(smoke_test: bool, max_samples: int):
     from datasets import Audio, load_dataset
 
     items = []
-    # In-The-Wild contains both real ("bona-fide") and deepfake ("spoof") clips
-    try:
-        ds_wild = load_dataset("mueller91/In-The-Wild", split="train").cast_column("audio", Audio(sampling_rate=16000))
-        for i, row in enumerate(ds_wild):
-            if i >= max_samples:
-                break
-            lbl_raw = str(row.get("label", "")).lower()
-            label = 1 if ("spoof" in lbl_raw or "fake" in lbl_raw or lbl_raw == "1") else 0
-            items.append({"audio": row["audio"], "label": label})
-    except Exception as exc:
-        print(f"[train_audio] Could not load mueller91/In-The-Wild: {exc}")
 
-    # MLAAD provides multilingual synthetic voice across 23 languages
-    try:
-        ds_mlaad = load_dataset("mueller91/MLAAD", split="train", streaming=True).cast_column(
-            "audio", Audio(sampling_rate=16000)
-        )
-        for i, row in enumerate(ds_mlaad):
-            if i >= max_samples // 2:
-                break
-            items.append({"audio": row["audio"], "label": 1})
-    except Exception as exc:
-        print(f"[train_audio] Could not load mueller91/MLAAD (ensure HF login / dataset terms accepted): {exc}")
+    def append_from_hf(repo_id: str, limit: int, streaming: bool = False):
+        try:
+            ds = load_dataset(repo_id, split="train", streaming=streaming)
+            if "audio" in (ds.column_names or []):
+                ds = ds.cast_column("audio", Audio(sampling_rate=16000))
+            added = 0
+            for row in ds:
+                audio = row.get("audio")
+                if not isinstance(audio, dict) or "array" not in audio:
+                    continue
+                lbl_val = row.get("label", row.get("is_spoof", row.get("spoof", row.get("target"))))
+                lbl_raw = str(lbl_val).strip().lower()
+                if any(k in lbl_raw for k in ["spoof", "fake", "ai", "synth", "tts", "clone", "deepfake", "true"]):
+                    label = 1
+                elif any(k in lbl_raw for k in ["bona", "real", "human", "genuine", "auth", "false"]):
+                    label = 0
+                elif lbl_raw in ("1", "0"):
+                    label = int(lbl_raw)
+                else:
+                    label = 1 if "mlaad" in repo_id.lower() else 0
+                items.append({"audio": audio, "label": label})
+                added += 1
+                if added >= limit:
+                    break
+            print(f"[train_audio] Loaded {added} samples from {repo_id}")
+        except Exception as exc:
+            print(f"[train_audio] Skipping {repo_id}: {exc}")
+
+    # Ungated high-value real + modern 2026 AI voice cloning sources first
+    append_from_hf("mueller91/In-The-Wild", limit=max_samples // 2, streaming=True)
+    append_from_hf("garystafford/deepfake-audio-detection", limit=max_samples // 2, streaming=True)
+    append_from_hf("mueller91/human-perception-audio-deepfake-2026", limit=max_samples // 3, streaming=True)
+    append_from_hf("mueller91/MLAAD", limit=max_samples // 3, streaming=True)
 
     if len(items) < 20:
         raise RuntimeError(
-            "No real audio datasets were loaded. Run `huggingface-cli login`, accept dataset terms for "
-            "mueller91/In-The-Wild and mueller91/MLAAD, or pass --smoke-test to verify the pipeline first."
+            "No real audio datasets were loaded. Check network/HF access or pass --smoke-test first."
         )
 
     rng = np.random.default_rng(42)
