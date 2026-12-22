@@ -16,6 +16,7 @@
     "build:extension": "npm --workspace @scamshield/extension run build",
     "deploy": "npm run icons && npm run build:web && npx --yes wrangler deploy",
     "icons": "node scripts/generate-icons.mjs",
+    "models:download": "node scripts/download-models.mjs",
     "models:install": "node scripts/install-models.mjs",
     "test": "node --test packages/core/test/*.test.mjs"
   },

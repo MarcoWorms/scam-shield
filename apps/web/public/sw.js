@@ -1,4 +1,4 @@
-const CACHE_NAME = "scamshield-v2";
+const CACHE_NAME = "scamshield-v3";
 const SHARE_CACHE = "scamshield-share-v1";
 
 const PRECACHE_URLS = [
@@ -74,6 +74,11 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (event.request.method !== "GET" || url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Large ONNX binaries are persisted in IndexedDB by ScamShieldEngine; avoid double-caching in CacheStorage.
+  if (url.pathname.includes(".onnx")) {
     return;
   }
 

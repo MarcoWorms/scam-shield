@@ -1,0 +1,80 @@
+{
+  "size_mb": 58.68,
+  "temperature": 1.2789,
+  "latency_p50_ms": 21.84,
+  "latency_p95_ms": 23.91,
+  "hard_benign_fpr": 0.0,
+  "scam_recall": 1.0,
+  "stress": {
+    "temperature": 0.5216,
+    "raw_ece": 0.03939,
+    "calibrated_ece": 0.01499,
+    "eer": 0.0,
+    "brier": 0.00161,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "cases": [
+    {
+      "id": "en_scam",
+      "label": 1,
+      "prob": 0.9993
+    },
+    {
+      "id": "en_obf",
+      "label": 1,
+      "prob": 0.9984
+    },
+    {
+      "id": "pt_scam",
+      "label": 1,
+      "prob": 0.9944
+    },
+    {
+      "id": "pt_bank",
+      "label": 1,
+      "prob": 0.9987
+    },
+    {
+      "id": "es_scam",
+      "label": 1,
+      "prob": 0.9994
+    },
+    {
+      "id": "fr_scam",
+      "label": 1,
+      "prob": 0.9972
+    },
+    {
+      "id": "de_scam",
+      "label": 1,
+      "prob": 0.9994
+    },
+    {
+      "id": "hi_scam",
+      "label": 1,
+      "prob": 0.7696
+    },
+    {
+      "id": "en_benign_2fa",
+      "label": 0,
+      "prob": 0.0028
+    },
+    {
+      "id": "pt_benign_2fa",
+      "label": 0,
+      "prob": 0.0505
+    },
+    {
+      "id": "es_benign_fam",
+      "label": 0,
+      "prob": 0.0004
+    },
+    {
+      "id": "en_benign_pkg",
+      "label": 0,
+      "prob": 0.3151
+    }
+  ]
+}
