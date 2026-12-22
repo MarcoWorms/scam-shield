@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ClipboardPaste, Eraser, ShieldCheck } from "lucide-react";
 import VerdictCard from "./VerdictCard.jsx";
 
-export default function MessageChecker({ engine, strings, locale, incomingText = "" }) {
+export default function MessageChecker({ engine, strings, locale, familyPlan, incomingText = "" }) {
   const [text, setText] = useState(incomingText);
   const [result, setResult] = useState(null);
   const [checking, setChecking] = useState(false);
@@ -105,7 +105,7 @@ export default function MessageChecker({ engine, strings, locale, incomingText =
         </div>
       </section>
 
-      <VerdictCard result={result} rawText={text} strings={strings} locale={locale} />
+      <VerdictCard result={result} rawText={text} familyPlan={familyPlan} strings={strings} locale={locale} />
     </div>
   );
 }

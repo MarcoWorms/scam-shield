@@ -23,6 +23,22 @@ export async function decodeAudioFileToMono(file) {
   }
 }
 
+export function generateLocalDemoAudio(durationSec = 4.2, sampleRate = 16000) {
+  const length = Math.floor(durationSec * sampleRate);
+  const samples = new Float32Array(length);
+  for (let i = 0; i < length; i++) {
+    const t = i / sampleRate;
+    const syllableEnv = Math.max(0, Math.sin(Math.PI * 2.2 * t));
+    const f0 = 155 + 22 * Math.sin(2 * Math.PI * 1.3 * t);
+    const wave =
+      0.24 * Math.sin(2 * Math.PI * f0 * t) +
+      0.14 * Math.sin(2 * Math.PI * f0 * 2.02 * t) +
+      0.07 * Math.sin(2 * Math.PI * f0 * 3.95 * t);
+    samples[i] = wave * (0.25 + 0.75 * syllableEnv);
+  }
+  return { samples, sampleRate, durationSec };
+}
+
 export function createSpeakerphoneRecorder({ maxSeconds = 8, onLevel, onTick }) {
   let stream = null;
   let ctx = null;

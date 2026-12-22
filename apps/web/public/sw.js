@@ -1,4 +1,4 @@
-const CACHE_NAME = "scamshield-v1";
+const CACHE_NAME = "scamshield-v2";
 const SHARE_CACHE = "scamshield-share-v1";
 
 const PRECACHE_URLS = [

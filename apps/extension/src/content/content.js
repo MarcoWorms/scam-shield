@@ -54,25 +54,68 @@ function showExplanationModal(result) {
     lineHeight: "1.45",
   });
 
-  const tacticsHtml = (result.activeTactics || [])
-    .map((t) => `<li><strong>${strings.tactics[t.id]?.label || t.id}</strong></li>`)
-    .join("");
+  const header = document.createElement("div");
+  Object.assign(header.style, {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: "10px",
+  });
+  const titleEl = document.createElement("strong");
+  titleEl.style.fontSize = "15px";
+  titleEl.textContent = `ScamShield · ${verdictCopy.title}`;
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.textContent = "×";
+  Object.assign(closeBtn.style, {
+    border: "none",
+    background: "transparent",
+    fontSize: "18px",
+    cursor: "pointer",
+    lineHeight: "1",
+  });
+  closeBtn.addEventListener("click", () => overlay.remove());
+  header.append(titleEl, closeBtn);
+  overlay.appendChild(header);
 
-  const actionsHtml = verdictCopy.actions.map((step) => `<li>${step}</li>`).join("");
+  const summaryEl = document.createElement("p");
+  summaryEl.style.margin = "6px 0 8px";
+  summaryEl.textContent = verdictCopy.summary;
+  overlay.appendChild(summaryEl);
 
-  overlay.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-      <strong style="font-size:15px;">ScamShield · ${verdictCopy.title}</strong>
-      <button id="scamshield-close" style="border:none;background:transparent;font-size:18px;cursor:pointer;line-height:1;">&times;</button>
-    </div>
-    <p style="margin:6px 0 8px;">${verdictCopy.summary}</p>
-    ${tacticsHtml ? `<ul style="margin:0 0 8px;padding-left:18px;">${tacticsHtml}</ul>` : ""}
-    <ol style="margin:0;padding-left:18px;font-weight:600;">${actionsHtml}</ol>
-    <div style="margin-top:8px;font-size:11px;color:#4B5C57;">100% private · checked offline inside your browser</div>
-  `;
+  if (result.activeTactics?.length) {
+    const ul = document.createElement("ul");
+    ul.style.margin = "0 0 8px";
+    ul.style.paddingLeft = "18px";
+    for (const t of result.activeTactics) {
+      const li = document.createElement("li");
+      const strong = document.createElement("strong");
+      strong.textContent = strings.tactics[t.id]?.label || t.id;
+      li.appendChild(strong);
+      ul.appendChild(li);
+    }
+    overlay.appendChild(ul);
+  }
+
+  const ol = document.createElement("ol");
+  ol.style.margin = "0";
+  ol.style.paddingLeft = "18px";
+  ol.style.fontWeight = "600";
+  for (const step of verdictCopy.actions) {
+    const li = document.createElement("li");
+    li.textContent = step;
+    ol.appendChild(li);
+  }
+  overlay.appendChild(ol);
+
+  const foot = document.createElement("div");
+  foot.style.marginTop = "8px";
+  foot.style.fontSize = "11px";
+  foot.style.color = "#4B5C57";
+  foot.textContent = strings.privacyBadge;
+  overlay.appendChild(foot);
 
   document.body.appendChild(overlay);
-  overlay.querySelector("#scamshield-close")?.addEventListener("click", () => overlay.remove());
 }
 
 function attachBadge(node, result) {

@@ -1,13 +1,22 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
+  HeartHandshake,
   HelpCircle,
   ShieldAlert,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
-import { ENGINE_MODES, VERDICTS, formatFamilySafeSummary } from "@scamshield/core";
+import {
+  ENGINE_MODES,
+  VERDICTS,
+  buildHighlightedSegments,
+  formatFamilySafeSummary,
+} from "@scamshield/core";
+import WaveformPreview from "./WaveformPreview.jsx";
 
 function getTone(verdict) {
   if (verdict === VERDICTS.LIKELY_SCAM) return "tone-red";
@@ -23,8 +32,27 @@ function VerdictIcon({ verdict }) {
   return <HelpCircle size={28} />;
 }
 
-export default function VerdictCard({ result, rawText = "", strings, locale }) {
+const SPEECH_LANG = { en: "en-US", pt: "pt-BR", es: "es-ES" };
+
+export default function VerdictCard({
+  result,
+  rawText = "",
+  audioSamples = null,
+  familyPlan = null,
+  strings,
+  locale,
+}) {
   const [copied, setCopied] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [result]);
+
   if (!result) return null;
 
   const isAudio = result.kind === "audio";
@@ -49,6 +77,35 @@ export default function VerdictCard({ result, rawText = "", strings, locale }) {
         ? strings.engineMode.awaitingAudio
         : strings.engineMode.guardrails;
 
+  const segments =
+    !isAudio && rawText && result.evidence?.length > 0
+      ? buildHighlightedSegments(rawText, result.evidence)
+      : null;
+  const hasHighlights = Boolean(segments && segments.some((s) => s.highlighted));
+
+  const showFamilyReminder =
+    result.verdict === VERDICTS.LIKELY_SCAM || result.verdict === VERDICTS.CAUTION;
+  const hasFamilyPlan = Boolean(familyPlan?.trustedContact || familyPlan?.safeWord);
+  const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window;
+
+  function handleToggleSpeech() {
+    if (!canSpeak) return;
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const spokenText = [displayTitle, summary, ...verdictCopy.actions].join(". ");
+    const utterance = new SpeechSynthesisUtterance(spokenText);
+    utterance.lang = SPEECH_LANG[locale] || "en-US";
+    utterance.rate = 0.94;
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  }
+
   async function handleCopyFamily() {
     const safeSummary = formatFamilySafeSummary(rawText, result, locale);
     try {
@@ -66,11 +123,42 @@ export default function VerdictCard({ result, rawText = "", strings, locale }) {
         <div className="verdict-icon">
           <VerdictIcon verdict={result.verdict} />
         </div>
-        <div>
+        <div style={{ flex: 1 }}>
           <h2 className="verdict-title">{displayTitle}</h2>
           <p className="verdict-summary">{summary}</p>
         </div>
+        {canSpeak && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-compact"
+            onClick={handleToggleSpeech}
+          >
+            {speaking ? <VolumeX size={18} /> : <Volume2 size={18} />}
+            {speaking ? strings.stopReadingBtn : strings.readAloudBtn}
+          </button>
+        )}
       </div>
+
+      {hasHighlights && (
+        <div className="section-block">
+          <h3 className="section-title">{strings.highlightedPreview}</h3>
+          <p className="highlight-box">
+            {segments.map((seg, idx) =>
+              seg.highlighted ? (
+                <mark
+                  key={idx}
+                  className={`highlight-mark ${seg.hard ? "hard" : "soft"}`}
+                  title={strings.tactics[seg.tactic]?.label || seg.tactic || ""}
+                >
+                  {seg.text}
+                </mark>
+              ) : (
+                <React.Fragment key={idx}>{seg.text}</React.Fragment>
+              )
+            )}
+          </p>
+        </div>
+      )}
 
       {!isAudio && result.activeTactics?.length > 0 && (
         <div className="section-block">
@@ -86,6 +174,12 @@ export default function VerdictCard({ result, rawText = "", strings, locale }) {
               );
             })}
           </div>
+        </div>
+      )}
+
+      {isAudio && audioSamples && (
+        <div className="section-block">
+          <WaveformPreview samples={audioSamples} timeline={result.timeline || []} />
         </div>
       )}
 
@@ -135,6 +229,23 @@ export default function VerdictCard({ result, rawText = "", strings, locale }) {
           ))}
         </ol>
       </div>
+
+      {showFamilyReminder && (
+        <div className="family-plan-banner">
+          <HeartHandshake size={20} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div>
+            <strong>{strings.familyPlanTitle}</strong>
+            {hasFamilyPlan ? (
+              <div style={{ marginTop: 4 }}>
+                {familyPlan.trustedContact && <div>Call first: <strong>{familyPlan.trustedContact}</strong></div>}
+                {familyPlan.safeWord && <div>Safe word / question: <strong>{familyPlan.safeWord}</strong></div>}
+              </div>
+            ) : (
+              <div style={{ marginTop: 2, fontSize: "0.92rem" }}>{strings.familyPlanEmpty}</div>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="verdict-footer">
         <span>

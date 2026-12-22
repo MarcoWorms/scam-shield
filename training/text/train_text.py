@@ -84,6 +84,7 @@ def main():
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=3e-5)
     parser.add_argument("--max-length", type=int, default=256)
+    parser.add_argument("--resume", action="store_true", help="Resume from output_dir/latest.pt if present")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -101,13 +102,26 @@ def main():
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     total_steps = max(1, len(train_loader) * args.epochs)
     scheduler = get_cosine_schedule_with_warmup(optimizer, int(total_steps * 0.08), total_steps)
-    bce_scam = nn.BCEWithLogitsLoss()
+
+    n_pos = sum(1 for r in train_ds.rows if int(r["label"]) == 1)
+    n_neg = max(1, len(train_ds.rows) - n_pos)
+    pos_weight = torch.tensor([min(4.0, max(0.25, n_neg / max(1, n_pos)))], device=device)
+    bce_scam = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     bce_tactics = nn.BCEWithLogitsLoss()
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    start_epoch = 1
     best_f1 = -1.0
+    latest_path = args.output_dir / "latest.pt"
+    if args.resume and latest_path.exists():
+        saved = torch.load(latest_path, map_location=device, weights_only=False)
+        model.load_state_dict(saved["state_dict"])
+        optimizer.load_state_dict(saved["optimizer"])
+        start_epoch = int(saved.get("epoch", 0)) + 1
+        best_f1 = float(saved.get("best_f1", -1.0))
+        print(f"Resumed from {latest_path} at epoch {start_epoch} (best F1={best_f1:.4f})")
 
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(start_epoch, args.epochs + 1):
         model.train()
         running_loss = 0.0
         for batch in train_loader:
@@ -145,6 +159,16 @@ def main():
             tokenizer.save_pretrained(args.output_dir / "tokenizer")
             (args.output_dir / "val_metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
             print(f"Saved new best checkpoint (val F1={best_f1:.4f}, T={metrics['temperature']})")
+
+        torch.save(
+            {
+                "epoch": epoch,
+                "best_f1": best_f1,
+                "state_dict": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+            },
+            latest_path,
+        )
 
 
 if __name__ == "__main__":

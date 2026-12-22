@@ -1,18 +1,53 @@
-import React, { useRef, useState } from "react";
-import { CheckCircle2, Cpu, Download, Lock, Puzzle, Smartphone, Upload } from "lucide-react";
+import React, { useMemo, useRef, useState } from "react";
+import {
+  Check,
+  CheckCircle2,
+  Cpu,
+  Download,
+  HeartHandshake,
+  Lock,
+  Puzzle,
+  Smartphone,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { deleteLocalArtifact, saveLocalArtifact } from "../utils/modelStore.js";
+
+function auditExternalRequests() {
+  if (typeof performance === "undefined" || !performance.getEntriesByType) return 0;
+  const origin = window.location.origin;
+  const entries = performance.getEntriesByType("resource") || [];
+  let external = 0;
+  for (const entry of entries) {
+    try {
+      const url = new URL(entry.name);
+      if (url.origin !== origin) external += 1;
+    } catch {
+      // Ignore relative/blob entries.
+    }
+  }
+  return external;
+}
 
 export default function InstallAndPrivacy({
   engine,
   engineStatus,
   onEngineStatusChange,
+  familyPlan,
+  onSaveFamilyPlan,
   installPrompt,
   isStandalone,
   strings,
 }) {
   const [installDone, setInstallDone] = useState(isStandalone);
   const [modelMsg, setModelMsg] = useState("");
+  const [trustedContact, setTrustedContact] = useState(familyPlan?.trustedContact || "");
+  const [safeWord, setSafeWord] = useState(familyPlan?.safeWord || "");
+  const [planSaved, setPlanSaved] = useState(false);
+
   const textModelInput = useRef(null);
   const audioModelInput = useRef(null);
+  const externalCount = useMemo(() => auditExternalRequests(), []);
 
   async function handleInstallPwa() {
     if (!installPrompt) return;
@@ -21,6 +56,16 @@ export default function InstallAndPrivacy({
     if (choice?.outcome === "accepted") {
       setInstallDone(true);
     }
+  }
+
+  function handleSaveFamily(e) {
+    e.preventDefault();
+    onSaveFamilyPlan({
+      trustedContact: trustedContact.trim(),
+      safeWord: safeWord.trim(),
+    });
+    setPlanSaved(true);
+    window.setTimeout(() => setPlanSaved(false), 2400);
   }
 
   async function handleLoadTextFiles(e) {
@@ -32,15 +77,14 @@ export default function InstallAndPrivacy({
       return;
     }
     try {
-      setModelMsg("Loading local text ONNX model into WebAssembly...");
+      setModelMsg("Loading and saving local text ONNX model for offline use...");
       const [buf, tokText] = await Promise.all([onnxFile.arrayBuffer(), tokFile.text()]);
-      const nextStatus = await engine.loadTextModelFromBuffers(
-        new Uint8Array(buf),
-        JSON.parse(tokText),
-        { name: onnxFile.name }
-      );
+      const bytes = new Uint8Array(buf);
+      const tokJson = JSON.parse(tokText);
+      const nextStatus = await engine.loadTextModelFromBuffers(bytes, tokJson, { name: onnxFile.name });
+      await saveLocalArtifact("text_model", { name: onnxFile.name, bytes, tokenizer: tokJson });
       onEngineStatusChange(nextStatus);
-      setModelMsg(`Loaded ${onnxFile.name} locally! Neural text scam detector is now active.`);
+      setModelMsg(`Saved ${onnxFile.name} offline in IndexedDB! Neural text detector is active.`);
     } catch (err) {
       setModelMsg(`Failed to load text ONNX model: ${err.message}`);
     }
@@ -50,20 +94,53 @@ export default function InstallAndPrivacy({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      setModelMsg("Loading local VoiceGuard ONNX model into WebAssembly...");
+      setModelMsg("Loading and saving local VoiceGuard ONNX model for offline use...");
       const buf = await file.arrayBuffer();
-      const nextStatus = await engine.loadAudioModelFromBuffer(new Uint8Array(buf), {
-        name: file.name,
-      });
+      const bytes = new Uint8Array(buf);
+      const nextStatus = await engine.loadAudioModelFromBuffer(bytes, { name: file.name });
+      await saveLocalArtifact("audio_model", { name: file.name, bytes });
       onEngineStatusChange(nextStatus);
-      setModelMsg(`Loaded ${file.name} locally! Neural voice-cloning detector is now active.`);
+      setModelMsg(`Saved ${file.name} offline in IndexedDB! Neural voice detector is active.`);
     } catch (err) {
       setModelMsg(`Failed to load audio ONNX model: ${err.message}`);
     }
   }
 
+  async function handleRemoveModel(kind) {
+    await deleteLocalArtifact(kind === "text" ? "text_model" : "audio_model");
+    window.location.reload();
+  }
+
   return (
     <div className="install-grid">
+      <section className="card">
+        <h2 className="card-heading">
+          <HeartHandshake size={22} style={{ verticalAlign: "-4px", marginRight: 8 }} />
+          {strings.install.familySetupTitle}
+        </h2>
+        <p className="card-sub">{strings.install.familySetupDesc}</p>
+        <form onSubmit={handleSaveFamily} className="family-form">
+          <input
+            type="text"
+            className="text-field"
+            value={trustedContact}
+            onChange={(e) => setTrustedContact(e.target.value)}
+            placeholder={strings.install.trustedContactPlaceholder}
+          />
+          <input
+            type="text"
+            className="text-field"
+            value={safeWord}
+            onChange={(e) => setSafeWord(e.target.value)}
+            placeholder={strings.install.safeWordPlaceholder}
+          />
+          <button type="submit" className="btn btn-primary">
+            {planSaved ? <Check size={18} /> : <HeartHandshake size={18} />}
+            {planSaved ? strings.install.savedLabel : strings.install.saveFamilyBtn}
+          </button>
+        </form>
+      </section>
+
       <section className="card">
         <h2 className="card-heading">{strings.install.heading}</h2>
 
@@ -124,13 +201,24 @@ export default function InstallAndPrivacy({
                 : strings.install.textModelWaiting}
             </div>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => textModelInput.current?.click()}
-          >
-            <Upload size={17} /> {strings.install.loadTextBtn}
-          </button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => textModelInput.current?.click()}
+            >
+              <Upload size={17} /> {strings.install.loadTextBtn}
+            </button>
+            {engineStatus.textNeuralReady && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleRemoveModel("text")}
+              >
+                <Trash2 size={16} /> {strings.install.removeModelBtn}
+              </button>
+            )}
+          </div>
           <input
             ref={textModelInput}
             type="file"
@@ -150,13 +238,24 @@ export default function InstallAndPrivacy({
                 : strings.install.audioModelWaiting}
             </div>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => audioModelInput.current?.click()}
-          >
-            <Upload size={17} /> {strings.install.loadAudioBtn}
-          </button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => audioModelInput.current?.click()}
+            >
+              <Upload size={17} /> {strings.install.loadAudioBtn}
+            </button>
+            {engineStatus.audioNeuralReady && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleRemoveModel("audio")}
+              >
+                <Trash2 size={16} /> {strings.install.removeModelBtn}
+              </button>
+            )}
+          </div>
           <input
             ref={audioModelInput}
             type="file"
@@ -174,9 +273,16 @@ export default function InstallAndPrivacy({
           <Lock size={20} style={{ verticalAlign: "-4px", marginRight: 8 }} />
           {strings.install.privacyTitle}
         </h3>
-        <p className="card-sub" style={{ marginBottom: 0 }}>
-          {strings.install.privacyDesc}
-        </p>
+        <p className="card-sub">{strings.install.privacyDesc}</p>
+        <div className="privacy-audit-pill">
+          <CheckCircle2 size={17} />
+          <span>
+            <strong>{strings.install.privacyProofPrefix}</strong>{" "}
+            {externalCount === 0
+              ? strings.install.privacyProofZero
+              : `${externalCount} external resource(s)`}
+          </span>
+        </div>
       </section>
     </div>
   );

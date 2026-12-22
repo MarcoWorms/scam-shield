@@ -166,6 +166,7 @@ def main():
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--max-samples", type=int, default=12000)
     parser.add_argument("--smoke-test", action="store_true")
+    parser.add_argument("--resume", action="store_true", help="Resume student from voiceguard_latest.pt if present")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -204,10 +205,27 @@ def main():
     student = VoiceGuardTiny(width=48).to(device)
     optimizer = torch.optim.AdamW(student.parameters(), lr=args.lr, weight_decay=1e-2)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.epochs))
-    bce = nn.BCEWithLogitsLoss()
-    best_eer = 1.0
 
-    for ep in range(1, args.epochs + 1):
+    if hasattr(train_ds, "items"):
+        n_pos = sum(1 for it in train_ds.items if int(it["label"]) == 1)
+        n_neg = max(1, len(train_ds.items) - n_pos)
+        pos_weight = torch.tensor([min(4.0, max(0.25, n_neg / max(1, n_pos)))], device=device)
+    else:
+        pos_weight = torch.tensor([1.0], device=device)
+    bce = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+
+    start_epoch = 1
+    best_eer = 1.0
+    latest_path = args.output_dir / "voiceguard_latest.pt"
+    if args.resume and latest_path.exists():
+        saved = torch.load(latest_path, map_location=device, weights_only=False)
+        student.load_state_dict(saved["state_dict"])
+        optimizer.load_state_dict(saved["optimizer"])
+        start_epoch = int(saved.get("epoch", 0)) + 1
+        best_eer = float(saved.get("best_eer", 1.0))
+        print(f"Resumed VoiceGuardTiny from {latest_path} at epoch {start_epoch} (best EER={best_eer:.4f})")
+
+    for ep in range(start_epoch, args.epochs + 1):
         student.train()
         total_loss = 0.0
         for batch in train_loader:
@@ -250,6 +268,16 @@ def main():
             )
             (args.output_dir / "val_metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
             print(f"Saved new best VoiceGuardTiny (EER={best_eer:.4f}, T={metrics['temperature']})")
+
+        torch.save(
+            {
+                "epoch": ep,
+                "best_eer": best_eer,
+                "state_dict": student.state_dict(),
+                "optimizer": optimizer.state_dict(),
+            },
+            latest_path,
+        )
 
 
 if __name__ == "__main__":

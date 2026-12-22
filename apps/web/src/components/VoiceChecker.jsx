@@ -1,15 +1,26 @@
 import React, { useEffect, useRef, useState } from "react";
-import { FileAudio, Mic, Square, Upload } from "lucide-react";
+import { FileAudio, Mic, PlayCircle, Square, Upload } from "lucide-react";
 import VerdictCard from "./VerdictCard.jsx";
-import { createSpeakerphoneRecorder, decodeAudioFileToMono } from "../utils/audioDecode.js";
+import {
+  createSpeakerphoneRecorder,
+  decodeAudioFileToMono,
+  generateLocalDemoAudio,
+} from "../utils/audioDecode.js";
 
-export default function VoiceChecker({ engine, strings, locale, incomingAudioFile = null }) {
+export default function VoiceChecker({
+  engine,
+  strings,
+  locale,
+  familyPlan,
+  incomingAudioFile = null,
+}) {
   const [dragging, setDragging] = useState(false);
   const [fileName, setFileName] = useState("");
   const [recording, setRecording] = useState(false);
   const [level, setLevel] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(8);
   const [error, setError] = useState("");
+  const [samples, setSamples] = useState(null);
   const [result, setResult] = useState(null);
   const recorderRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -20,21 +31,31 @@ export default function VoiceChecker({ engine, strings, locale, incomingAudioFil
     }
   }, [incomingAudioFile]);
 
+  async function runAudioAnalysis(monoSamples, sampleRate, label) {
+    setFileName(label);
+    setSamples(monoSamples);
+    const res = await engine.analyzeAudioSamples(monoSamples, sampleRate);
+    setResult(res);
+  }
+
   async function handleAudioFile(file) {
     setError("");
-    setFileName(file.name || "voice-note");
     try {
       const decoded = await decodeAudioFileToMono(file);
-      const res = await engine.analyzeAudioSamples(decoded.samples, decoded.sampleRate);
-      setResult(res);
+      await runAudioAnalysis(decoded.samples, decoded.sampleRate, file.name || "voice-note");
     } catch (err) {
       setError(`Could not decode audio file locally (${err.message}). Try .wav, .mp3, .m4a, or .ogg.`);
     }
   }
 
+  async function handleDemoClip() {
+    setError("");
+    const demo = generateLocalDemoAudio(4.2, 16000);
+    await runAudioAnalysis(demo.samples, demo.sampleRate, "local-demo-4s.wav");
+  }
+
   async function handleStartMic() {
     setError("");
-    setFileName("Speakerphone capture");
     setRecording(true);
     setSecondsLeft(8);
     const recorder = createSpeakerphoneRecorder({
@@ -49,8 +70,7 @@ export default function VoiceChecker({ engine, strings, locale, incomingAudioFil
       setRecording(false);
       setLevel(0);
       if (captured && captured.samples.length > 0) {
-        const res = await engine.analyzeAudioSamples(captured.samples, captured.sampleRate);
-        setResult(res);
+        await runAudioAnalysis(captured.samples, captured.sampleRate, "Speakerphone capture");
       }
     } catch (err) {
       setRecording(false);
@@ -65,8 +85,7 @@ export default function VoiceChecker({ engine, strings, locale, incomingAudioFil
     setRecording(false);
     setLevel(0);
     if (captured && captured.samples.length > 0) {
-      const res = await engine.analyzeAudioSamples(captured.samples, captured.sampleRate);
-      setResult(res);
+      await runAudioAnalysis(captured.samples, captured.sampleRate, "Speakerphone capture");
     }
   }
 
@@ -143,6 +162,13 @@ export default function VoiceChecker({ engine, strings, locale, incomingAudioFil
           </div>
         </div>
 
+        <div className="examples-wrap" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <button type="button" className="example-chip" onClick={handleDemoClip}>
+            <PlayCircle size={15} style={{ verticalAlign: "-3px", marginRight: 6 }} />
+            {strings.tryVoiceSampleBtn}
+          </button>
+        </div>
+
         {error && (
           <p style={{ color: "#991b1b", fontWeight: 700, marginTop: 14 }}>{error}</p>
         )}
@@ -150,7 +176,13 @@ export default function VoiceChecker({ engine, strings, locale, incomingAudioFil
         <div className="reminder-note">{strings.voice.alwaysRemember}</div>
       </section>
 
-      <VerdictCard result={result} strings={strings} locale={locale} />
+      <VerdictCard
+        result={result}
+        audioSamples={samples}
+        familyPlan={familyPlan}
+        strings={strings}
+        locale={locale}
+      />
     </div>
   );
 }

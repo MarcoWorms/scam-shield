@@ -5,6 +5,7 @@ import {
   CompactSubwordTokenizer,
   VERDICTS,
   analyzeTextGuardrails,
+  buildHighlightedSegments,
   defangLinks,
   extractDualAudioFeatures,
   formatFamilySafeSummary,
@@ -36,6 +37,37 @@ test("detects Portuguese Pix + new number + bank OTP scams", () => {
   assert.equal(resolveTextVerdict(res2.score, { hasHardSignal: res2.hasHardSignal }), VERDICTS.LIKELY_SCAM);
   assert.ok(res2.tactics.credential_or_otp >= 0.5);
   assert.ok(res2.tactics.suspicious_link >= 0.5);
+});
+
+test("detects German, French, Italian, and Hinglish scams", () => {
+  const de = "Hallo Mama, mein Handy ist kaputt, das ist meine neue Nummer. Bitte mache eine Sofortuberweisung von €900 und sag es niemandem!";
+  const fr = "URGENT: Votre compte est bloque. Confirmez votre carte sur http://laposte-suivi-urgent.com et donne-moi le code SMS.";
+  const it = "Ciao mamma, nuovo numero! Serve un bonifico urgente di €450 subito e non dirlo a nessuno.";
+  const hi = "Aapka KYC expire ho gaya hai, turant OTP share karo warna account block ho jayega!";
+
+  for (const sample of [de, fr, it, hi]) {
+    const res = analyzeTextGuardrails(sample);
+    assert.equal(resolveTextVerdict(res.score, { hasHardSignal: res.hasHardSignal }), VERDICTS.LIKELY_SCAM);
+  }
+});
+
+test("catches .com typosquatting and brand impersonation without flagging official domains", () => {
+  const typo = "Action needed: verify your account at https://paypa1.com/login or https://arnazon-security.com";
+  const res = analyzeTextGuardrails(typo);
+  assert.equal(res.hasHardSignal, true);
+  assert.ok(res.tactics.suspicious_link >= 0.65);
+
+  const official = "Track your delivery at https://www.correios.com.br whenever convenient.";
+  const resOfficial = analyzeTextGuardrails(official);
+  assert.equal(resOfficial.tactics.suspicious_link, 0);
+});
+
+test("highlights suspicious spans cleanly without altering message text", () => {
+  const msg = "Urgent: please share your 6-digit code now at https://paypa1.com/check";
+  const res = analyzeTextGuardrails(msg);
+  const segs = buildHighlightedSegments(msg, res.evidence);
+  assert.equal(segs.map((s) => s.text).join(""), msg);
+  assert.ok(segs.some((s) => s.highlighted));
 });
 
 test("resists homoglyph, zero-width, and spaced-letter evasion", () => {

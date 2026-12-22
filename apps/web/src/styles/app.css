@@ -104,6 +104,127 @@ textarea {
   color: var(--ink-muted);
 }
 
+html.large-text body {
+  font-size: 20px;
+}
+
+.header-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.a11y-btn {
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+
+.a11y-btn.active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.btn-compact {
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 0.88rem;
+}
+
+.highlight-box {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.7;
+  font-size: 1rem;
+  color: var(--ink);
+}
+
+.highlight-mark {
+  padding: 2px 5px;
+  border-radius: 6px;
+  font-weight: 700;
+}
+
+.highlight-mark.hard {
+  background: #fee2e2;
+  color: #7f1d1d;
+  border-bottom: 2px solid #dc2626;
+}
+
+.highlight-mark.soft {
+  background: #fef3c7;
+  color: #78350f;
+  border-bottom: 2px solid #d97706;
+}
+
+.waveform-wrap {
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: #f9f8f4;
+  border: 1px solid var(--border);
+  padding: 8px;
+}
+
+.waveform-canvas {
+  display: block;
+  width: 100%;
+  height: 72px;
+}
+
+.family-plan-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: #eef7f4;
+  border: 1.5px solid #a9d5c8;
+  color: #0b463a;
+}
+
+.family-form {
+  display: grid;
+  gap: 10px;
+}
+
+.text-field {
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border);
+  background: #fcfbf8;
+  color: var(--ink);
+}
+
+.text-field:focus {
+  outline: none;
+  border-color: var(--brand);
+  background: #fff;
+}
+
+.privacy-audit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--green-bg);
+  border: 1.5px solid var(--green-border);
+  color: var(--green-ink);
+  font-size: 0.92rem;
+}
+
 .lang-switcher {
   display: inline-flex;
   background: var(--surface);

@@ -9,10 +9,19 @@ import {
 import MessageChecker from "./components/MessageChecker.jsx";
 import VoiceChecker from "./components/VoiceChecker.jsx";
 import InstallAndPrivacy from "./components/InstallAndPrivacy.jsx";
+import { loadFamilyPlan, loadLocalArtifact, saveFamilyPlan } from "./utils/modelStore.js";
+
+function readInitialTab() {
+  const param = new URLSearchParams(window.location.search).get("tab");
+  if (param === "voice" || param === "install" || param === "message") return param;
+  return "message";
+}
 
 export default function App() {
   const [locale, setLocale] = useState(() => detectLocale(navigator.language));
-  const [tab, setTab] = useState("message");
+  const [largeText, setLargeText] = useState(() => localStorage.getItem("scamshield_large_text") === "1");
+  const [tab, setTab] = useState(readInitialTab);
+  const [familyPlan, setFamilyPlan] = useState(() => loadFamilyPlan());
   const [engineStatus, setEngineStatus] = useState({
     textNeuralReady: false,
     audioNeuralReady: false,
@@ -33,7 +42,49 @@ export default function App() {
     window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
 
   useEffect(() => {
-    engine.init().then(setEngineStatus);
+    document.documentElement.classList.toggle("large-text", largeText);
+    try {
+      localStorage.setItem("scamshield_large_text", largeText ? "1" : "0");
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [largeText]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      let status = await engine.init();
+      if (!status.textNeuralReady) {
+        const savedText = await loadLocalArtifact("text_model").catch(() => null);
+        if (savedText?.bytes && savedText?.tokenizer) {
+          try {
+            status = await engine.loadTextModelFromBuffers(
+              new Uint8Array(savedText.bytes),
+              savedText.tokenizer,
+              { name: savedText.name || "local-text.onnx" }
+            );
+          } catch {
+            // Keep guardrails active if saved artifact is incompatible.
+          }
+        }
+      }
+      if (!status.audioNeuralReady) {
+        const savedAudio = await loadLocalArtifact("audio_model").catch(() => null);
+        if (savedAudio?.bytes) {
+          try {
+            status = await engine.loadAudioModelFromBuffer(new Uint8Array(savedAudio.bytes), {
+              name: savedAudio.name || "local-voiceguard.onnx",
+            });
+          } catch {
+            // Keep signal inspector active.
+          }
+        }
+      }
+      if (active) setEngineStatus(status);
+    })();
+    return () => {
+      active = false;
+    };
   }, [engine]);
 
   useEffect(() => {
@@ -71,6 +122,11 @@ export default function App() {
     })();
   }, []);
 
+  function handleSaveFamilyPlan(nextPlan) {
+    setFamilyPlan(nextPlan);
+    saveFamilyPlan(nextPlan);
+  }
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -84,17 +140,28 @@ export default function App() {
           </div>
         </div>
 
-        <div className="lang-switcher" role="group" aria-label="Language">
-          {SUPPORTED_LOCALES.map((code) => (
-            <button
-              key={code}
-              type="button"
-              className={`lang-btn ${locale === code ? "active" : ""}`}
-              onClick={() => setLocale(code)}
-            >
-              {code.toUpperCase()}
-            </button>
-          ))}
+        <div className="header-controls">
+          <button
+            type="button"
+            className={`a11y-btn ${largeText ? "active" : ""}`}
+            aria-pressed={largeText}
+            title={strings.largeTextLabel}
+            onClick={() => setLargeText((v) => !v)}
+          >
+            Aa+
+          </button>
+          <div className="lang-switcher" role="group" aria-label="Language">
+            {SUPPORTED_LOCALES.map((code) => (
+              <button
+                key={code}
+                type="button"
+                className={`lang-btn ${locale === code ? "active" : ""}`}
+                onClick={() => setLocale(code)}
+              >
+                {code.toUpperCase()}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 
@@ -146,6 +213,7 @@ export default function App() {
             engine={engine}
             strings={strings}
             locale={locale}
+            familyPlan={familyPlan}
             incomingText={sharedText}
           />
         )}
@@ -154,6 +222,7 @@ export default function App() {
             engine={engine}
             strings={strings}
             locale={locale}
+            familyPlan={familyPlan}
             incomingAudioFile={sharedAudioFile}
           />
         )}
@@ -162,6 +231,8 @@ export default function App() {
             engine={engine}
             engineStatus={engineStatus}
             onEngineStatusChange={setEngineStatus}
+            familyPlan={familyPlan}
+            onSaveFamilyPlan={handleSaveFamilyPlan}
             installPrompt={installPrompt}
             isStandalone={isStandalone}
             strings={strings}
