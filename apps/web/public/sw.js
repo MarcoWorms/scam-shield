@@ -1,4 +1,4 @@
-const CACHE_NAME = "scamshield-v3";
+const CACHE_NAME = "scamshield-v4";
 const SHARE_CACHE = "scamshield-share-v1";
 
 const PRECACHE_URLS = [
@@ -7,7 +7,6 @@ const PRECACHE_URLS = [
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
-  "/models/manifest.json",
 ];
 
 self.addEventListener("install", (event) => {
@@ -82,10 +81,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request)
+  // Network-First for HTML navigations and manifest.json so deploys never serve stale index.html -> missing hashed chunks.
+  const isNetworkFirst =
+    event.request.mode === "navigate" ||
+    url.pathname === "/" ||
+    url.pathname === "/index.html" ||
+    url.pathname === "/models/manifest.json";
+
+  if (isNetworkFirst) {
+    event.respondWith(
+      fetch(event.request)
         .then((response) => {
           if (response && response.status === 200 && response.type === "basic") {
             const copy = response.clone();
@@ -93,7 +98,22 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => caches.match("/index.html"));
+        .catch(() => caches.match(event.request).then((hit) => hit || caches.match("/index.html")))
+    );
+    return;
+  }
+
+  // Cache-First for immutable hashed JS/CSS assets, icons, and WASM runtime.
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      if (cached) return cached;
+      return fetch(event.request).then((response) => {
+        if (response && response.status === 200 && response.type === "basic") {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return response;
+      });
     })
   );
 });
