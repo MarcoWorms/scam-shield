@@ -1,27 +1,70 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Download, Lock, MessageSquareWarning, Mic, ShieldCheck } from "lucide-react";
+import {
+  CheckCircle2,
+  HeartHandshake,
+  Home,
+  Lock,
+  MessageSquareWarning,
+  Mic,
+  ShieldCheck,
+} from "lucide-react";
 import {
   SUPPORTED_LOCALES,
   ScamShieldEngine,
   detectLocale,
   getStrings,
 } from "@scamshield/core";
+import LandingView from "./components/LandingView.jsx";
 import MessageChecker from "./components/MessageChecker.jsx";
 import VoiceChecker from "./components/VoiceChecker.jsx";
+import FamilySetupWizard from "./components/FamilySetupWizard.jsx";
 import InstallAndPrivacy from "./components/InstallAndPrivacy.jsx";
 import { loadFamilyPlan, loadLocalArtifact, saveFamilyPlan, saveLocalArtifact } from "./utils/modelStore.js";
+import { isStandaloneMode } from "./utils/deviceDetect.js";
+import { parseFamilySetupHash } from "./utils/setupLink.js";
+import { getRetailCopy } from "./utils/retailCopy.js";
 
-function readInitialTab() {
-  const param = new URLSearchParams(window.location.search).get("tab");
-  if (param === "voice" || param === "install" || param === "message") return param;
-  return "message";
+function resolveInitialState() {
+  const setupFromHash = parseFamilySetupHash(window.location.hash);
+  if (setupFromHash) {
+    return { tab: "home", welcomeConfig: setupFromHash };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const tabParam = params.get("tab");
+  if (tabParam === "voice" || tabParam === "message" || tabParam === "family" || tabParam === "home") {
+    return { tab: tabParam, welcomeConfig: null };
+  }
+  if (tabParam === "install") {
+    return { tab: "family", welcomeConfig: null };
+  }
+  if (params.get("shared") === "1" || isStandaloneMode()) {
+    return { tab: "message", welcomeConfig: null };
+  }
+  return { tab: "home", welcomeConfig: null };
 }
 
 export default function App() {
-  const [locale, setLocale] = useState(() => detectLocale(navigator.language));
-  const [largeText, setLargeText] = useState(() => localStorage.getItem("scamshield_large_text") === "1");
-  const [tab, setTab] = useState(readInitialTab);
-  const [familyPlan, setFamilyPlan] = useState(() => loadFamilyPlan());
+  const initial = useMemo(() => resolveInitialState(), []);
+  const [locale, setLocale] = useState(() => initial.welcomeConfig?.locale || detectLocale(navigator.language));
+  const [largeText, setLargeText] = useState(
+    () =>
+      initial.welcomeConfig?.largeText ??
+      localStorage.getItem("scamshield_large_text") === "1"
+  );
+  const [tab, setTab] = useState(initial.tab);
+  const [welcomeConfig, setWelcomeConfig] = useState(initial.welcomeConfig);
+  const [familyPlan, setFamilyPlan] = useState(() => {
+    const existing = loadFamilyPlan();
+    if (initial.welcomeConfig) {
+      return {
+        senderName: initial.welcomeConfig.senderName || existing.senderName,
+        trustedContact: initial.welcomeConfig.trustedContact || existing.trustedContact,
+        trustedPhone: initial.welcomeConfig.trustedPhone || existing.trustedPhone,
+        safeWord: initial.welcomeConfig.safeWord || existing.safeWord,
+      };
+    }
+    return existing;
+  });
   const [engineStatus, setEngineStatus] = useState({
     textNeuralReady: false,
     audioNeuralReady: false,
@@ -50,8 +93,22 @@ export default function App() {
   );
 
   const strings = getStrings(locale);
-  const isStandalone =
-    window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const retail = getRetailCopy(locale);
+  const standalone = isStandaloneMode();
+
+  // Persist incoming #setup=... family profile locally and strip hash from address bar for privacy
+  useEffect(() => {
+    if (!initial.welcomeConfig) return;
+    saveFamilyPlan({
+      senderName: initial.welcomeConfig.senderName,
+      trustedContact: initial.welcomeConfig.trustedContact,
+      trustedPhone: initial.welcomeConfig.trustedPhone,
+      safeWord: initial.welcomeConfig.safeWord,
+    });
+    if (window.location.hash.includes("setup=")) {
+      window.history.replaceState({}, "", "/");
+    }
+  }, [initial.welcomeConfig]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("large-text", largeText);
@@ -139,18 +196,41 @@ export default function App() {
     saveFamilyPlan(nextPlan);
   }
 
+  function handlePreviewParent(config) {
+    setWelcomeConfig(config);
+    if (config.locale) setLocale(config.locale);
+    setLargeText(Boolean(config.largeText));
+    handleSaveFamilyPlan({
+      senderName: config.senderName,
+      trustedContact: config.trustedContact,
+      trustedPhone: config.trustedPhone,
+      safeWord: config.safeWord,
+    });
+    setTab("home");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  const shieldReady = engineStatus.textNeuralReady && engineStatus.audioNeuralReady;
+
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="brand-lockup">
+      <header className="topbar no-print">
+        <button
+          type="button"
+          className="brand-lockup brand-button"
+          onClick={() => {
+            setWelcomeConfig(null);
+            setTab("home");
+          }}
+        >
           <div className="brand-icon" aria-hidden="true">
             <ShieldCheck size={28} />
           </div>
-          <div>
+          <div style={{ textAlign: "left" }}>
             <h1 className="brand-title">{strings.brandName}</h1>
             <p className="brand-sub">{strings.tagline}</p>
           </div>
-        </div>
+        </button>
 
         <div className="header-controls">
           <button
@@ -177,33 +257,39 @@ export default function App() {
         </div>
       </header>
 
-      <div className="privacy-ribbon">
+      <div className="privacy-ribbon no-print">
         <span className="privacy-left">
           <Lock size={17} />
           {strings.privacyBadge}
         </span>
         <span className="status-pills">
-          {modelProgress && (
+          {modelProgress ? (
+            <span className="pill">{retail.shieldStatusLoading(modelProgress.percent)}</span>
+          ) : shieldReady ? (
             <span className="pill">
-              Caching offline {modelProgress.kind === "text" ? "Text" : "Voice"} AI ({modelProgress.percent}%)
+              <CheckCircle2 size={14} /> {retail.shieldStatusReady}
             </span>
+          ) : (
+            <span className="pill soft">{retail.shieldStatusBasic}</span>
           )}
-          <span className={`pill ${engineStatus.textNeuralReady ? "" : "soft"}`}>
-            {engineStatus.textNeuralReady ? strings.pills.textAi : strings.pills.textGuard}
-          </span>
-          <span className={`pill ${engineStatus.audioNeuralReady ? "" : "soft"}`}>
-            {engineStatus.audioNeuralReady ? strings.pills.voiceAi : strings.pills.voiceReady}
-          </span>
         </span>
       </div>
 
-      <nav className="tab-nav" aria-label="Checks">
+      <nav className="tab-nav tab-nav-4 no-print" aria-label="Navigation">
+        <button
+          type="button"
+          className={`tab-btn ${tab === "home" ? "active" : ""}`}
+          onClick={() => setTab("home")}
+        >
+          <Home size={19} />
+          {retail.navHome}
+        </button>
         <button
           type="button"
           className={`tab-btn ${tab === "message" ? "active" : ""}`}
           onClick={() => setTab("message")}
         >
-          <MessageSquareWarning size={20} />
+          <MessageSquareWarning size={19} />
           {strings.tabs.message}
         </button>
         <button
@@ -211,20 +297,33 @@ export default function App() {
           className={`tab-btn ${tab === "voice" ? "active" : ""}`}
           onClick={() => setTab("voice")}
         >
-          <Mic size={20} />
+          <Mic size={19} />
           {strings.tabs.voice}
         </button>
         <button
           type="button"
-          className={`tab-btn ${tab === "install" ? "active" : ""}`}
-          onClick={() => setTab("install")}
+          className={`tab-btn ${tab === "family" ? "active" : ""}`}
+          onClick={() => setTab("family")}
         >
-          <Download size={20} />
-          {strings.tabs.install}
+          <HeartHandshake size={19} />
+          {retail.navFamily}
         </button>
       </nav>
 
       <main>
+        {tab === "home" && (
+          <LandingView
+            engine={engine}
+            strings={strings}
+            locale={locale}
+            familyPlan={familyPlan}
+            welcomeConfig={welcomeConfig}
+            installPrompt={installPrompt}
+            isStandalone={standalone}
+            onOpenChecker={(target) => setTab(target || "message")}
+            onOpenFamilyWizard={() => setTab("family")}
+          />
+        )}
         {tab === "message" && (
           <MessageChecker
             engine={engine}
@@ -243,17 +342,23 @@ export default function App() {
             incomingAudioFile={sharedAudioFile}
           />
         )}
-        {tab === "install" && (
-          <InstallAndPrivacy
-            engine={engine}
-            engineStatus={engineStatus}
-            onEngineStatusChange={setEngineStatus}
-            familyPlan={familyPlan}
-            onSaveFamilyPlan={handleSaveFamilyPlan}
-            installPrompt={installPrompt}
-            isStandalone={isStandalone}
-            strings={strings}
-          />
+        {tab === "family" && (
+          <>
+            <FamilySetupWizard
+              locale={locale}
+              initialPlan={familyPlan}
+              onPreviewParent={handlePreviewParent}
+            />
+            <InstallAndPrivacy
+              engine={engine}
+              engineStatus={engineStatus}
+              onEngineStatusChange={setEngineStatus}
+              familyPlan={familyPlan}
+              onSaveFamilyPlan={handleSaveFamilyPlan}
+              strings={strings}
+              locale={locale}
+            />
+          </>
         )}
       </main>
     </div>

@@ -57,9 +57,15 @@ const FAMILY_PLAN_KEY = "scamshield_family_plan_v1";
 export function loadFamilyPlan() {
   try {
     const raw = localStorage.getItem(FAMILY_PLAN_KEY);
-    return raw ? JSON.parse(raw) : { trustedContact: "", safeWord: "" };
+    const parsed = raw ? JSON.parse(raw) : {};
+    return {
+      senderName: parsed.senderName || "",
+      trustedContact: parsed.trustedContact || "",
+      trustedPhone: parsed.trustedPhone || "",
+      safeWord: parsed.safeWord || "",
+    };
   } catch {
-    return { trustedContact: "", safeWord: "" };
+    return { senderName: "", trustedContact: "", trustedPhone: "", safeWord: "" };
   }
 }
 

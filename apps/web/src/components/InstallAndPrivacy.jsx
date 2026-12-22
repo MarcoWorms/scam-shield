@@ -2,16 +2,17 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
-  Download,
   HeartHandshake,
   Lock,
   Puzzle,
-  Smartphone,
   Trash2,
   Upload,
 } from "lucide-react";
 import { deleteLocalArtifact, saveLocalArtifact } from "../utils/modelStore.js";
+import { getRetailCopy } from "../utils/retailCopy.js";
 
 function auditExternalRequests() {
   if (typeof performance === "undefined" || !performance.getEntriesByType) return 0;
@@ -35,13 +36,14 @@ export default function InstallAndPrivacy({
   onEngineStatusChange,
   familyPlan,
   onSaveFamilyPlan,
-  installPrompt,
-  isStandalone,
   strings,
+  locale,
 }) {
-  const [installDone, setInstallDone] = useState(isStandalone);
+  const retail = getRetailCopy(locale);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [modelMsg, setModelMsg] = useState("");
   const [trustedContact, setTrustedContact] = useState(familyPlan?.trustedContact || "");
+  const [trustedPhone, setTrustedPhone] = useState(familyPlan?.trustedPhone || "");
   const [safeWord, setSafeWord] = useState(familyPlan?.safeWord || "");
   const [planSaved, setPlanSaved] = useState(false);
 
@@ -49,19 +51,12 @@ export default function InstallAndPrivacy({
   const audioModelInput = useRef(null);
   const externalCount = useMemo(() => auditExternalRequests(), []);
 
-  async function handleInstallPwa() {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    const choice = await installPrompt.userChoice;
-    if (choice?.outcome === "accepted") {
-      setInstallDone(true);
-    }
-  }
-
   function handleSaveFamily(e) {
     e.preventDefault();
     onSaveFamilyPlan({
+      ...familyPlan,
       trustedContact: trustedContact.trim(),
+      trustedPhone: trustedPhone.trim(),
       safeWord: safeWord.trim(),
     });
     setPlanSaved(true);
@@ -108,16 +103,17 @@ export default function InstallAndPrivacy({
 
   async function handleRemoveModel(kind) {
     await deleteLocalArtifact(kind === "text" ? "text_model" : "audio_model");
+    await deleteLocalArtifact(kind === "text" ? "bundled_text_model" : "bundled_audio_model");
     window.location.reload();
   }
 
   return (
-    <div className="install-grid">
+    <div className="install-grid no-print">
       <section className="card">
-        <h2 className="card-heading">
-          <HeartHandshake size={22} style={{ verticalAlign: "-4px", marginRight: 8 }} />
+        <h3 className="card-heading" style={{ fontSize: "1.16rem" }}>
+          <HeartHandshake size={20} style={{ verticalAlign: "-4px", marginRight: 8 }} />
           {strings.install.familySetupTitle}
-        </h2>
+        </h3>
         <p className="card-sub">{strings.install.familySetupDesc}</p>
         <form onSubmit={handleSaveFamily} className="family-form">
           <input
@@ -126,6 +122,13 @@ export default function InstallAndPrivacy({
             value={trustedContact}
             onChange={(e) => setTrustedContact(e.target.value)}
             placeholder={strings.install.trustedContactPlaceholder}
+          />
+          <input
+            type="tel"
+            className="text-field"
+            value={trustedPhone}
+            onChange={(e) => setTrustedPhone(e.target.value)}
+            placeholder={retail.wizard.trustedPhonePh}
           />
           <input
             type="text"
@@ -142,147 +145,136 @@ export default function InstallAndPrivacy({
       </section>
 
       <section className="card">
-        <h2 className="card-heading">{strings.install.heading}</h2>
-
-        <div className="model-status-row" style={{ marginTop: 14 }}>
-          <div>
-            <strong>
-              <Smartphone size={18} style={{ verticalAlign: "-3px", marginRight: 6 }} />
-              {strings.install.pwaTitle}
-            </strong>
-            <p className="card-sub" style={{ margin: "4px 0 0", fontSize: "0.94rem" }}>
-              {strings.install.pwaDesc}
-            </p>
-          </div>
-          {installDone ? (
-            <span className="pill">
-              <CheckCircle2 size={15} /> {strings.install.pwaInstalled}
-            </span>
-          ) : installPrompt ? (
-            <button type="button" className="btn btn-primary" onClick={handleInstallPwa}>
-              <Download size={18} /> {strings.install.pwaBtn}
-            </button>
-          ) : (
-            <p style={{ margin: "6px 0 0", fontSize: "0.88rem", color: "#4b5c57" }}>
-              {strings.install.pwaManual}
-            </p>
-          )}
-        </div>
-
-        <div className="model-status-row">
-          <div>
-            <strong>
-              <Puzzle size={18} style={{ verticalAlign: "-3px", marginRight: 6 }} />
-              {strings.install.extTitle}
-            </strong>
-            <p className="card-sub" style={{ margin: "4px 0 0", fontSize: "0.94rem" }}>
-              {strings.install.extDesc}
-            </p>
-            <p style={{ margin: "8px 0 0", fontSize: "0.88rem", color: "#4b5c57" }}>
-              {strings.install.extSteps}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section className="card">
-        <h3 className="card-heading" style={{ fontSize: "1.14rem" }}>
-          <Cpu size={20} style={{ verticalAlign: "-4px", marginRight: 8 }} />
-          {strings.install.modelsTitle}
-        </h3>
-        <p className="card-sub">{strings.install.modelsDesc}</p>
-
-        <div className="model-status-row">
-          <div>
-            <strong>{strings.install.textModelLabel}</strong>
-            <div style={{ fontSize: "0.88rem", color: "#4b5c57" }}>
-              {engineStatus.textNeuralReady
-                ? `Active: ${engineStatus.textModelName}`
-                : strings.install.textModelWaiting}
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => textModelInput.current?.click()}
-            >
-              <Upload size={17} /> {strings.install.loadTextBtn}
-            </button>
-            {engineStatus.textNeuralReady && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => handleRemoveModel("text")}
-              >
-                <Trash2 size={16} /> {strings.install.removeModelBtn}
-              </button>
-            )}
-          </div>
-          <input
-            ref={textModelInput}
-            type="file"
-            multiple
-            accept=".onnx,.json"
-            hidden
-            onChange={handleLoadTextFiles}
-          />
-        </div>
-
-        <div className="model-status-row">
-          <div>
-            <strong>{strings.install.audioModelLabel}</strong>
-            <div style={{ fontSize: "0.88rem", color: "#4b5c57" }}>
-              {engineStatus.audioNeuralReady
-                ? `Active: ${engineStatus.audioModelName}`
-                : strings.install.audioModelWaiting}
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => audioModelInput.current?.click()}
-            >
-              <Upload size={17} /> {strings.install.loadAudioBtn}
-            </button>
-            {engineStatus.audioNeuralReady && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => handleRemoveModel("audio")}
-              >
-                <Trash2 size={16} /> {strings.install.removeModelBtn}
-              </button>
-            )}
-          </div>
-          <input
-            ref={audioModelInput}
-            type="file"
-            accept=".onnx"
-            hidden
-            onChange={handleLoadAudioFile}
-          />
-        </div>
-
-        {modelMsg && <p style={{ fontWeight: 700, color: "#0F5C4D", marginTop: 10 }}>{modelMsg}</p>}
-      </section>
-
-      <section className="card">
-        <h3 className="card-heading" style={{ fontSize: "1.14rem" }}>
-          <Lock size={20} style={{ verticalAlign: "-4px", marginRight: 8 }} />
-          {strings.install.privacyTitle}
-        </h3>
-        <p className="card-sub">{strings.install.privacyDesc}</p>
-        <div className="privacy-audit-pill">
-          <CheckCircle2 size={17} />
+        <button
+          type="button"
+          className="advanced-toggle-btn"
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((v) => !v)}
+        >
           <span>
-            <strong>{strings.install.privacyProofPrefix}</strong>{" "}
-            {externalCount === 0
-              ? strings.install.privacyProofZero
-              : `${externalCount} external resource(s)`}
+            <Lock size={18} style={{ verticalAlign: "-3px", marginRight: 8 }} />
+            {retail.advancedToggle}
           </span>
-        </div>
+          {advancedOpen ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
+        </button>
+
+        {advancedOpen && (
+          <div className="advanced-panel">
+            <div className="privacy-audit-pill" style={{ marginBottom: 14 }}>
+              <CheckCircle2 size={17} />
+              <span>
+                <strong>{strings.install.privacyProofPrefix}</strong>{" "}
+                {externalCount === 0
+                  ? strings.install.privacyProofZero
+                  : `${externalCount} external resource(s)`}
+              </span>
+            </div>
+
+            <div className="model-status-row">
+              <div>
+                <strong>
+                  <Puzzle size={17} style={{ verticalAlign: "-3px", marginRight: 6 }} />
+                  {strings.install.extTitle}
+                </strong>
+                <div style={{ fontSize: "0.88rem", color: "#4b5c57", marginTop: 4 }}>
+                  {strings.install.extDesc} {strings.install.extSteps}
+                </div>
+              </div>
+              <a
+                href="https://github.com/MarcoWorms/scam-shield/releases/tag/v0.2.0"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary"
+                style={{ textDecoration: "none" }}
+              >
+                Download Extension
+              </a>
+            </div>
+
+            <div className="model-status-row">
+              <div>
+                <strong>
+                  <Cpu size={17} style={{ verticalAlign: "-3px", marginRight: 6 }} />
+                  {strings.install.textModelLabel}
+                </strong>
+                <div style={{ fontSize: "0.88rem", color: "#4b5c57" }}>
+                  {engineStatus.textNeuralReady
+                    ? `Active: ${engineStatus.textModelName}`
+                    : strings.install.textModelWaiting}
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => textModelInput.current?.click()}
+                >
+                  <Upload size={17} /> {strings.install.loadTextBtn}
+                </button>
+                {engineStatus.textNeuralReady && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => handleRemoveModel("text")}
+                  >
+                    <Trash2 size={16} /> {strings.install.removeModelBtn}
+                  </button>
+                )}
+              </div>
+              <input
+                ref={textModelInput}
+                type="file"
+                multiple
+                accept=".onnx,.json"
+                hidden
+                onChange={handleLoadTextFiles}
+              />
+            </div>
+
+            <div className="model-status-row">
+              <div>
+                <strong>
+                  <Cpu size={17} style={{ verticalAlign: "-3px", marginRight: 6 }} />
+                  {strings.install.audioModelLabel}
+                </strong>
+                <div style={{ fontSize: "0.88rem", color: "#4b5c57" }}>
+                  {engineStatus.audioNeuralReady
+                    ? `Active: ${engineStatus.audioModelName}`
+                    : strings.install.audioModelWaiting}
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => audioModelInput.current?.click()}
+                >
+                  <Upload size={17} /> {strings.install.loadAudioBtn}
+                </button>
+                {engineStatus.audioNeuralReady && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => handleRemoveModel("audio")}
+                  >
+                    <Trash2 size={16} /> {strings.install.removeModelBtn}
+                  </button>
+                )}
+              </div>
+              <input
+                ref={audioModelInput}
+                type="file"
+                accept=".onnx"
+                hidden
+                onChange={handleLoadAudioFile}
+              />
+            </div>
+
+            {modelMsg && (
+              <p style={{ fontWeight: 700, color: "#0F5C4D", marginTop: 10 }}>{modelMsg}</p>
+            )}
+          </div>
+        )}
       </section>
     </div>
   );

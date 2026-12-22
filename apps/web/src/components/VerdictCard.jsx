@@ -6,6 +6,7 @@ import {
   Copy,
   HeartHandshake,
   HelpCircle,
+  PhoneCall,
   ShieldAlert,
   Volume2,
   VolumeX,
@@ -17,6 +18,8 @@ import {
   formatFamilySafeSummary,
 } from "@scamshield/core";
 import WaveformPreview from "./WaveformPreview.jsx";
+import { getRetailCopy } from "../utils/retailCopy.js";
+import { sanitizeTelHref } from "../utils/setupLink.js";
 
 function getTone(verdict) {
   if (verdict === VERDICTS.LIKELY_SCAM) return "tone-red";
@@ -85,7 +88,9 @@ export default function VerdictCard({
 
   const showFamilyReminder =
     result.verdict === VERDICTS.LIKELY_SCAM || result.verdict === VERDICTS.CAUTION;
-  const hasFamilyPlan = Boolean(familyPlan?.trustedContact || familyPlan?.safeWord);
+  const hasFamilyPlan = Boolean(familyPlan?.trustedContact || familyPlan?.safeWord || familyPlan?.trustedPhone);
+  const telHref = sanitizeTelHref(familyPlan?.trustedPhone);
+  const retail = getRetailCopy(locale);
   const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window;
 
   function handleToggleSpeech() {
@@ -232,13 +237,27 @@ export default function VerdictCard({
 
       {showFamilyReminder && (
         <div className="family-plan-banner">
-          <HeartHandshake size={20} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div>
+          <HeartHandshake size={22} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div style={{ flex: 1 }}>
             <strong>{strings.familyPlanTitle}</strong>
             {hasFamilyPlan ? (
-              <div style={{ marginTop: 4 }}>
-                {familyPlan.trustedContact && <div>Call first: <strong>{familyPlan.trustedContact}</strong></div>}
-                {familyPlan.safeWord && <div>Safe word / question: <strong>{familyPlan.safeWord}</strong></div>}
+              <div style={{ marginTop: 6, display: "grid", gap: 6 }}>
+                {familyPlan.trustedContact && (
+                  <div>
+                    {retail.welcome.contactRow} <strong>{familyPlan.trustedContact}</strong>
+                  </div>
+                )}
+                {familyPlan.safeWord && (
+                  <div>
+                    {retail.welcome.safeWordRow} <strong>{familyPlan.safeWord}</strong>
+                  </div>
+                )}
+                {telHref && (
+                  <a href={telHref} className="btn btn-primary call-cta-btn">
+                    <PhoneCall size={18} />
+                    {retail.callContactBtn(familyPlan.trustedContact || familyPlan.trustedPhone)}
+                  </a>
+                )}
               </div>
             ) : (
               <div style={{ marginTop: 2, fontSize: "0.92rem" }}>{strings.familyPlanEmpty}</div>
