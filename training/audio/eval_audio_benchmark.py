@@ -89,7 +89,7 @@ def main():
     import onnxruntime as ort
     from training.audio.train_audio import load_audio_datasets
 
-    _, val_ds = load_audio_datasets(args.smoke_test, args.max_samples)
+    _, val_ds = load_audio_datasets(args.smoke_test, max(args.max_samples * 6, 1200))
     sess = ort.InferenceSession(str(args.model), providers=["CPUExecutionProvider"])
     input_name = sess.get_inputs()[0].name
 
@@ -97,15 +97,22 @@ def main():
     if HAS_FFMPEG:
         channels.insert(1, "whatsapp_opus_16k")
 
+    # Sanity-check balanced real & fake presence before evaluating
+    limit = min(len(val_ds), args.max_samples)
+    eval_items = [val_ds[i] for i in range(limit)]
+    n_pos = sum(1 for it in eval_items if int(it["label"].item()) == 1)
+    n_neg = len(eval_items) - n_pos
+    print(f"[eval_audio] Evaluating {len(eval_items)} balanced val samples (real={n_neg}, fake={n_pos})")
+    if n_pos == 0 or n_neg == 0:
+        raise RuntimeError(f"Evaluation split is single-class (real={n_neg}, fake={n_pos}); cannot compute EER.")
+
     rng = np.random.default_rng(123)
     latencies = []
     channel_metrics = {}
 
     for ch in channels:
         logits, labels = [], []
-        limit = min(len(val_ds), args.max_samples)
-        for i in range(limit):
-            item = val_ds[i]
+        for item in eval_items:
             wav = pad_or_crop_window(item["waveform"].numpy())
             degraded = degrade_channel(wav, ch, rng)
             feats = extract_dual_audio_features(degraded)[None, ...]

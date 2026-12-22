@@ -8,76 +8,114 @@ const sourceDir = process.argv[2]
   ? path.resolve(process.argv[2])
   : path.join(rootDir, "training", "exported_models");
 
+// Keep every static asset strictly under Cloudflare Workers Static Assets 25 MiB per-file limit
+const MAX_CHUNK_BYTES = 18 * 1024 * 1024;
+
 const targets = [
-  path.join(rootDir, "apps", "web", "public", "models"),
-  path.join(rootDir, "apps", "extension", "public", "models"),
+  { dir: path.join(rootDir, "apps", "web", "public", "models"), chunkLarge: true },
+  { dir: path.join(rootDir, "apps", "extension", "public", "models"), chunkLarge: false },
 ];
 
 if (!fs.existsSync(sourceDir)) {
   console.error(`Source model directory not found: ${sourceDir}`);
-  console.error("Export trained ONNX models from Colab G4 into training/exported_models/ first,");
-  console.error("or pass a custom folder: npm run models:install -- /path/to/exported_models");
+  console.error("Pass a folder containing exported ONNX models: npm run models:install -- /path/to/exported_models");
   process.exit(1);
 }
 
-const allowedFiles = new Set([
-  "manifest.json",
-  "text_scam_int8.onnx",
-  "text_tokenizer.json",
-  "voiceguard_int8.onnx",
-]);
-
-function sha256(filePath) {
-  const hash = crypto.createHash("sha256");
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest("hex");
+function sha256Buffer(buf) {
+  return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
-const found = fs.readdirSync(sourceDir).filter((name) => allowedFiles.has(name));
-if (found.length === 0) {
-  console.error(`No recognized model artifacts found in ${sourceDir}`);
-  process.exit(1);
+function writeArtifact(srcPath, baseName, destDir, chunkLarge) {
+  const buf = fs.readFileSync(srcPath);
+  const digest = sha256Buffer(buf);
+
+  // Clean old copies/parts of this artifact first
+  for (const existing of fs.readdirSync(destDir)) {
+    if (existing === baseName || existing.startsWith(`${baseName}.part`)) {
+      fs.unlinkSync(path.join(destDir, existing));
+    }
+  }
+
+  if (!chunkLarge || buf.byteLength <= MAX_CHUNK_BYTES) {
+    fs.writeFileSync(path.join(destDir, baseName), buf);
+    return { file: baseName, parts: null, bytes: buf.byteLength, sha256: digest };
+  }
+
+  const parts = [];
+  for (let offset = 0, idx = 0; offset < buf.byteLength; offset += MAX_CHUNK_BYTES, idx += 1) {
+    const slice = buf.subarray(offset, Math.min(buf.byteLength, offset + MAX_CHUNK_BYTES));
+    const partName = `${baseName}.part${idx}`;
+    fs.writeFileSync(path.join(destDir, partName), slice);
+    parts.push(partName);
+  }
+  return { file: null, parts, bytes: buf.byteLength, sha256: digest };
 }
 
 const manifestPath = path.join(sourceDir, "manifest.json");
-const manifest = fs.existsSync(manifestPath)
+const baseManifest = fs.existsSync(manifestPath)
   ? JSON.parse(fs.readFileSync(manifestPath, "utf8"))
-  : { schemaVersion: 1, models: {} };
+  : { schemaVersion: 1, calibration: {}, models: {} };
 
-for (const file of found) {
-  if (file === "manifest.json") continue;
-  const srcPath = path.join(sourceDir, file);
-  const stat = fs.statSync(srcPath);
-  const digest = sha256(srcPath);
-  if (file === "text_scam_int8.onnx") {
-    manifest.models.text = {
-      ...(manifest.models.text || {}),
-      file,
-      tokenizerFile: found.includes("text_tokenizer.json") ? "text_tokenizer.json" : null,
-      bytes: stat.size,
-      sha256: digest,
-      available: true,
-    };
-  }
-  if (file === "voiceguard_int8.onnx") {
-    manifest.models.audio = {
-      ...(manifest.models.audio || {}),
-      file,
-      bytes: stat.size,
-      sha256: digest,
-      available: true,
-    };
-  }
+const hasText = fs.existsSync(path.join(sourceDir, "text_scam_int8.onnx"));
+const hasTok = fs.existsSync(path.join(sourceDir, "text_tokenizer.json"));
+const hasAudio = fs.existsSync(path.join(sourceDir, "voiceguard_int8.onnx"));
+
+if (!hasText && !hasAudio) {
+  console.error(`No recognized ONNX models found in ${sourceDir}`);
+  process.exit(1);
 }
 
-manifest.updatedAt = new Date().toISOString();
+for (const target of targets) {
+  fs.mkdirSync(target.dir, { recursive: true });
+  const manifest = structuredClone(baseManifest);
+  manifest.models = manifest.models || {};
+  manifest.calibration = manifest.calibration || {};
 
-for (const targetDir of targets) {
-  fs.mkdirSync(targetDir, { recursive: true });
-  for (const file of found) {
-    if (file === "manifest.json") continue;
-    fs.copyFileSync(path.join(sourceDir, file), path.join(targetDir, file));
+  if (hasText && hasTok) {
+    const info = writeArtifact(
+      path.join(sourceDir, "text_scam_int8.onnx"),
+      "text_scam_int8.onnx",
+      target.dir,
+      target.chunkLarge
+    );
+    fs.copyFileSync(
+      path.join(sourceDir, "text_tokenizer.json"),
+      path.join(target.dir, "text_tokenizer.json")
+    );
+    manifest.models.text = {
+      ...(manifest.models.text || {}),
+      name: manifest.models.text?.name || "scamshield-mmbert-small-int8",
+      file: info.file,
+      parts: info.parts,
+      tokenizerFile: "text_tokenizer.json",
+      bytes: info.bytes,
+      sha256: info.sha256,
+      available: true,
+    };
   }
-  fs.writeFileSync(path.join(targetDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-  console.log(`Installed ${found.length} artifact(s) to ${path.relative(rootDir, targetDir)}`);
+
+  if (hasAudio) {
+    const info = writeArtifact(
+      path.join(sourceDir, "voiceguard_int8.onnx"),
+      "voiceguard_int8.onnx",
+      target.dir,
+      target.chunkLarge
+    );
+    manifest.models.audio = {
+      ...(manifest.models.audio || {}),
+      name: manifest.models.audio?.name || "scamshield-voiceguard-tiny-int8",
+      file: info.file,
+      parts: info.parts,
+      bytes: info.bytes,
+      sha256: info.sha256,
+      available: true,
+    };
+  }
+
+  manifest.updatedAt = new Date().toISOString();
+  fs.writeFileSync(path.join(target.dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  console.log(
+    `Installed models to ${path.relative(rootDir, target.dir)} (text=${hasText && hasTok}, audio=${hasAudio}, chunked=${target.chunkLarge})`
+  );
 }

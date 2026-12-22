@@ -9,7 +9,7 @@ import {
 import MessageChecker from "./components/MessageChecker.jsx";
 import VoiceChecker from "./components/VoiceChecker.jsx";
 import InstallAndPrivacy from "./components/InstallAndPrivacy.jsx";
-import { loadFamilyPlan, loadLocalArtifact, saveFamilyPlan } from "./utils/modelStore.js";
+import { loadFamilyPlan, loadLocalArtifact, saveFamilyPlan, saveLocalArtifact } from "./utils/modelStore.js";
 
 function readInitialTab() {
   const param = new URLSearchParams(window.location.search).get("tab");
@@ -28,12 +28,24 @@ export default function App() {
     textModelName: null,
     audioModelName: null,
   });
+  const [modelProgress, setModelProgress] = useState(null);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [sharedText, setSharedText] = useState("");
   const [sharedAudioFile, setSharedAudioFile] = useState(null);
 
   const engine = useMemo(
-    () => new ScamShieldEngine({ modelsBaseUrl: "/models/", wasmPaths: "/ort/" }),
+    () =>
+      new ScamShieldEngine({
+        modelsBaseUrl: "/models/",
+        wasmPaths: "/ort/",
+        cacheHooks: {
+          load: loadLocalArtifact,
+          save: saveLocalArtifact,
+        },
+        onProgress: (prog) => {
+          setModelProgress(prog.percent >= 100 ? null : prog);
+        },
+      }),
     []
   );
 
@@ -171,6 +183,11 @@ export default function App() {
           {strings.privacyBadge}
         </span>
         <span className="status-pills">
+          {modelProgress && (
+            <span className="pill">
+              Caching offline {modelProgress.kind === "text" ? "Text" : "Voice"} AI ({modelProgress.percent}%)
+            </span>
+          )}
           <span className={`pill ${engineStatus.textNeuralReady ? "" : "soft"}`}>
             {engineStatus.textNeuralReady ? strings.pills.textAi : strings.pills.textGuard}
           </span>

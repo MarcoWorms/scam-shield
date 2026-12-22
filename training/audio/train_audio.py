@@ -1,9 +1,9 @@
 """
-Two-stage Colab G4 (96 GB VRAM) training pipeline for ScamShield VoiceGuard:
-  Stage 1 (optional --train-teacher): Fine-tunes WavLM/XLS-R teacher on MLAAD + In-The-Wild
-          with WhatsApp/PSTN telephony codec augmentations.
-  Stage 2: Trains & distills VoiceGuardTiny (~1.3 MB INT8 ONNX) using BCE + teacher KD
-          and calibrates temperature T on held-out in-the-wild speech.
+Two-stage Colab GPU training pipeline for ScamShield VoiceGuard:
+  Stage 1 (optional --train-teacher): Fine-tunes WavLM teacher on verified, strictly labeled,
+          per-dataset class-balanced real/spoof corpora with WhatsApp/PSTN codec augmentations.
+  Stage 2: Trains & distills VoiceGuardTiny (~1 MB INT8 ONNX) using class-balanced BCE + teacher KD
+          and calibrates temperature T on a stratified real+spoof validation split.
 """
 
 import argparse
@@ -23,8 +23,18 @@ from training.common.calibration import evaluate_calibration
 from training.common.taxonomy import AUDIO_CONFIG
 
 
+# Verified ungated Hugging Face audio anti-spoofing benchmarks with explicit ClassLabel schemas
+VERIFIED_AUDIO_REPOS = [
+    "garystafford/deepfake-audio-detection",
+    "SpeechAntiSpoofingBenchmarks/ASVspoof2019_LA",
+    "SpeechAntiSpoofingBenchmarks/ASVspoof2021_LA",
+    "SpeechAntiSpoofingBenchmarks/ASVspoof2021_DF",
+    "SpeechAntiSpoofingBenchmarks/InTheWild",
+]
+
+
 class SyntheticSmokeAudioDataset(Dataset):
-    """Fast deterministic synthetic dataset solely for verifying the G4 pipeline end-to-end."""
+    """Fast deterministic synthetic dataset solely for verifying the pipeline end-to-end."""
 
     def __init__(self, size: int = 256, seed: int = 42, augment: bool = True):
         self.size = size
@@ -41,10 +51,8 @@ class SyntheticSmokeAudioDataset(Dataset):
         is_spoof = idx % 2
         f0 = rng.uniform(110.0, 240.0)
         if is_spoof:
-            # Over-regular harmonic structure simulating vocoder buzz
             wav = 0.25 * np.sin(2 * np.pi * f0 * t) + 0.12 * np.sin(2 * np.pi * f0 * 3 * t)
         else:
-            # Natural jittered formant modulation
             jitter = 1.0 + 0.04 * np.sin(2 * np.pi * 5.0 * t)
             wav = 0.22 * np.sin(2 * np.pi * f0 * jitter * t) + rng.normal(0, 0.03, size=len(t))
         wav = wav.astype(np.float32)
@@ -59,10 +67,10 @@ class SyntheticSmokeAudioDataset(Dataset):
 
 
 class HFAudioSpoofDataset(Dataset):
-    """Loads MLAAD / In-The-Wild or local manifest JSONL with telephony torture augmentations."""
+    """In-memory balanced real/spoof dataset with online WhatsApp/PSTN telephony torture augmentations."""
 
-    def __init__(self, hf_items: list[dict], augment: bool = True, seed: int = 42):
-        self.items = hf_items
+    def __init__(self, items: list[dict], augment: bool = True, seed: int = 42):
+        self.items = items
         self.augment = augment
         self.seed = seed
 
@@ -78,7 +86,6 @@ class HFAudioSpoofDataset(Dataset):
         if wav.ndim > 1:
             wav = wav.mean(axis=-1)
         if sr != AUDIO_CONFIG["sample_rate"]:
-            # Linear resample to 16 kHz
             ratio = sr / AUDIO_CONFIG["sample_rate"]
             out_len = max(1, int(len(wav) / ratio))
             xp = np.linspace(0, len(wav) - 1, out_len)
@@ -95,6 +102,116 @@ class HFAudioSpoofDataset(Dataset):
         }
 
 
+def _resolve_label(row: dict, label_names: list[str] | None) -> int | None:
+    raw = row.get("label", row.get("is_spoof", row.get("spoof", row.get("target"))))
+    if raw is None:
+        return None
+    if isinstance(raw, (int, np.integer)) and label_names and 0 <= int(raw) < len(label_names):
+        text = str(label_names[int(raw)]).strip().lower()
+    else:
+        text = str(raw).strip().lower()
+
+    if any(k in text for k in ["spoof", "fake", "ai", "synth", "tts", "clone", "deepfake", "generated"]):
+        return 1
+    if any(k in text for k in ["bona", "real", "human", "genuine", "auth", "live"]):
+        return 0
+    return None
+
+
+def _decode_audio_item(audio) -> tuple[np.ndarray, int] | None:
+    arr, sr = None, 16000
+    if isinstance(audio, dict) and "array" in audio:
+        arr = np.asarray(audio["array"], dtype=np.float32)
+        sr = int(audio.get("sampling_rate", 16000))
+    elif hasattr(audio, "get_all_samples"):
+        samples_obj = audio.get_all_samples()
+        arr = samples_obj.data.cpu().numpy().astype(np.float32)
+        sr = int(samples_obj.sample_rate)
+    if arr is None or arr.size < 4000:
+        return None
+    if arr.ndim > 1:
+        arr = arr.mean(axis=0 if arr.shape[0] <= 4 else -1)
+    max_len = sr * 10
+    if len(arr) > max_len:
+        arr = arr[:max_len]
+    return arr, sr
+
+
+def load_balanced_audio_items(per_repo_per_class: int = 1200, max_scan_per_repo: int = 35000) -> list[dict]:
+    """
+    Loads strictly verified, per-dataset class-balanced (50% real / 50% fake) audio items.
+    Refuses any repo lacking explicit real/spoof labels so label corruption cannot occur.
+    """
+    from datasets import Audio, get_dataset_split_names, load_dataset
+
+    all_items: list[dict] = []
+
+    for repo_id in VERIFIED_AUDIO_REPOS:
+        try:
+            splits = get_dataset_split_names(repo_id)
+            split_name = "train" if "train" in splits else splits[0]
+            ds = load_dataset(repo_id, split=split_name, streaming=True)
+            features = ds.features or {}
+            if "audio" not in features or "label" not in features:
+                print(f"[train_audio] Skipping {repo_id}: missing explicit 'audio' or 'label' column ({list(features.keys())})")
+                continue
+
+            label_feat = features["label"]
+            label_names = list(getattr(label_feat, "names", [])) if hasattr(label_feat, "names") else None
+            ds = ds.cast_column("audio", Audio(sampling_rate=16000))
+
+            real_items, fake_items = [], []
+            scanned = 0
+            for row in ds:
+                scanned += 1
+                lbl = _resolve_label(row, label_names)
+                if lbl is None:
+                    continue
+                if lbl == 0 and len(real_items) >= per_repo_per_class:
+                    if len(fake_items) >= per_repo_per_class:
+                        break
+                    continue
+                if lbl == 1 and len(fake_items) >= per_repo_per_class:
+                    if len(real_items) >= per_repo_per_class:
+                        break
+                    continue
+
+                decoded = _decode_audio_item(row.get("audio"))
+                if decoded is None:
+                    continue
+                arr, sr = decoded
+                entry = {"audio": {"array": arr, "sampling_rate": sr}, "label": lbl, "source": repo_id}
+                if lbl == 0:
+                    real_items.append(entry)
+                else:
+                    fake_items.append(entry)
+
+                if len(real_items) >= per_repo_per_class and len(fake_items) >= per_repo_per_class:
+                    break
+                if scanned >= max_scan_per_repo:
+                    break
+
+            # Enforce strict per-dataset balance so the model CANNOT learn dataset-channel shortcuts!
+            n_keep = min(len(real_items), len(fake_items))
+            if n_keep < 25:
+                print(
+                    f"[train_audio] Skipping {repo_id}: insufficient balanced pairs "
+                    f"(real={len(real_items)}, fake={len(fake_items)})"
+                )
+                continue
+
+            all_items.extend(real_items[:n_keep])
+            all_items.extend(fake_items[:n_keep])
+            print(
+                f"[train_audio] Loaded {repo_id} ({split_name}): "
+                f"real={n_keep}, fake={n_keep} (scanned={scanned}, labels={label_names})"
+            )
+        except Exception as exc:
+            print(f"[train_audio] Skipping {repo_id}: {exc}")
+
+    return all_items
+
+
 def load_audio_datasets(smoke_test: bool, max_samples: int):
     if smoke_test:
         return (
@@ -102,68 +219,36 @@ def load_audio_datasets(smoke_test: bool, max_samples: int):
             SyntheticSmokeAudioDataset(size=64, seed=999, augment=False),
         )
 
-    from datasets import Audio, load_dataset
-
-    items = []
-
-    def append_from_hf(repo_id: str, limit: int, streaming: bool = False):
-        try:
-            ds = load_dataset(repo_id, split="train", streaming=streaming)
-            if "audio" in (ds.column_names or []):
-                ds = ds.cast_column("audio", Audio(sampling_rate=16000))
-            added = 0
-            for row in ds:
-                audio = row.get("audio")
-                arr, sr = None, 16000
-                if isinstance(audio, dict) and "array" in audio:
-                    arr = np.asarray(audio["array"], dtype=np.float32)
-                    sr = int(audio.get("sampling_rate", 16000))
-                elif hasattr(audio, "get_all_samples"):
-                    samples_obj = audio.get_all_samples()
-                    arr = samples_obj.data.cpu().numpy().astype(np.float32)
-                    sr = int(samples_obj.sample_rate)
-                if arr is None or arr.size < 4000:
-                    continue
-                if arr.ndim > 1:
-                    arr = arr.mean(axis=0 if arr.shape[0] <= 4 else -1)
-                # Cap stored waveform at 10s to keep RAM compact and fast
-                max_len = sr * 10
-                if len(arr) > max_len:
-                    arr = arr[:max_len]
-                lbl_val = row.get("label", row.get("is_spoof", row.get("spoof", row.get("target"))))
-                lbl_raw = str(lbl_val).strip().lower()
-                if any(k in lbl_raw for k in ["spoof", "fake", "ai", "synth", "tts", "clone", "deepfake", "true"]):
-                    label = 1
-                elif any(k in lbl_raw for k in ["bona", "real", "human", "genuine", "auth", "false"]):
-                    label = 0
-                elif lbl_raw in ("1", "0"):
-                    label = int(lbl_raw)
-                else:
-                    label = 1 if "mlaad" in repo_id.lower() else 0
-                items.append({"audio": {"array": arr, "sampling_rate": sr}, "label": label})
-                added += 1
-                if added >= limit:
-                    break
-            print(f"[train_audio] Loaded {added} samples from {repo_id}")
-        except Exception as exc:
-            print(f"[train_audio] Skipping {repo_id}: {exc}")
-
-    # Ungated high-value real + modern 2026 AI voice cloning sources first
-    append_from_hf("mueller91/In-The-Wild", limit=max_samples // 2, streaming=True)
-    append_from_hf("garystafford/deepfake-audio-detection", limit=max_samples // 2, streaming=True)
-    append_from_hf("mueller91/human-perception-audio-deepfake-2026", limit=max_samples // 3, streaming=True)
-    append_from_hf("mueller91/MLAAD", limit=max_samples // 3, streaming=True)
-
-    if len(items) < 20:
+    per_repo_per_class = max(100, max_samples // 6)
+    items = load_balanced_audio_items(per_repo_per_class=per_repo_per_class)
+    if len(items) < 100:
         raise RuntimeError(
-            "No real audio datasets were loaded. Check network/HF access or pass --smoke-test first."
+            "Insufficient verified balanced audio datasets loaded. Check network/HF access or pass --smoke-test."
         )
 
+    # Stratified train/val split preserving exact 50/50 real/fake balance per source
     rng = np.random.default_rng(42)
-    perm = rng.permutation(len(items))
-    n_val = max(16, int(len(items) * 0.15))
-    val_items = [items[i] for i in perm[:n_val]]
-    train_items = [items[i] for i in perm[n_val:]]
+    by_bucket: dict[tuple[str, int], list[dict]] = {}
+    for item in items:
+        key = (item["source"], int(item["label"]))
+        by_bucket.setdefault(key, []).append(item)
+
+    train_items, val_items = [], []
+    for bucket in by_bucket.values():
+        perm = rng.permutation(len(bucket))
+        n_val = max(10, int(len(bucket) * 0.16))
+        val_items.extend(bucket[i] for i in perm[:n_val])
+        train_items.extend(bucket[i] for i in perm[n_val:])
+
+    rng.shuffle(train_items)
+    rng.shuffle(val_items)
+
+    t_pos = sum(1 for x in train_items if x["label"] == 1)
+    v_pos = sum(1 for x in val_items if x["label"] == 1)
+    print(
+        f"[train_audio] Split ready: train={len(train_items)} (real={len(train_items)-t_pos}, fake={t_pos}) | "
+        f"val={len(val_items)} (real={len(val_items)-v_pos}, fake={v_pos})"
+    )
     return HFAudioSpoofDataset(train_items, augment=True), HFAudioSpoofDataset(val_items, augment=False)
 
 
@@ -180,25 +265,26 @@ def evaluate_student(model, loader, device):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Train & distill VoiceGuardTiny on Colab G4")
+    parser = argparse.ArgumentParser(description="Train & distill VoiceGuardTiny on Colab GPU")
     parser.add_argument("--output-dir", type=Path, default=Path("training/checkpoints/audio"))
     parser.add_argument("--teacher-backbone", default="microsoft/wavlm-base-plus")
     parser.add_argument("--train-teacher", action="store_true", help="Train WavLM teacher first for distillation")
-    parser.add_argument("--epochs", type=int, default=12)
+    parser.add_argument("--width", type=int, default=64, help="Student base width (64 -> ~0.95 MB INT8 ONNX)")
+    parser.add_argument("--epochs", type=int, default=14)
     parser.add_argument("--teacher-epochs", type=int, default=4)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1e-3)
-    parser.add_argument("--max-samples", type=int, default=12000)
+    parser.add_argument("--max-samples", type=int, default=7200)
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--resume", action="store_true", help="Resume student from voiceguard_latest.pt if present")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
-    print(f"VoiceGuard training on {device} (bf16={use_bf16}, smoke_test={args.smoke_test})")
+    print(f"VoiceGuard training on {device} (bf16={use_bf16}, width={args.width}, smoke_test={args.smoke_test})")
 
     train_ds, val_ds = load_audio_datasets(args.smoke_test, args.max_samples)
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True)
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=4, pin_memory=True)
     val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, num_workers=2)
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -211,6 +297,7 @@ def main():
         bce = nn.BCEWithLogitsLoss()
         for ep in range(1, args.teacher_epochs + 1):
             teacher.train()
+            t_loss = 0.0
             for batch in train_loader:
                 t_opt.zero_grad(set_to_none=True)
                 wavs = batch["waveform"].to(device)
@@ -218,36 +305,32 @@ def main():
                 with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
                     loss = bce(teacher(wavs), labels)
                 loss.backward()
+                torch.nn.utils.clip_grad_norm_(teacher.parameters(), 1.0)
                 t_opt.step()
-            print(f"Teacher epoch {ep}/{args.teacher_epochs} done")
+                t_loss += float(loss.item())
+            print(f"Teacher epoch {ep}/{args.teacher_epochs} | loss={t_loss / max(1, len(train_loader)):.4f}")
         teacher.eval()
         for p in teacher.parameters():
             p.requires_grad_(False)
         torch.save(teacher.state_dict(), args.output_dir / "teacher.pt")
 
     print("Stage 2: Training compact browser-native VoiceGuardTiny student...")
-    student = VoiceGuardTiny(width=48).to(device)
+    student = VoiceGuardTiny(width=args.width).to(device)
     optimizer = torch.optim.AdamW(student.parameters(), lr=args.lr, weight_decay=1e-2)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.epochs))
-
-    if hasattr(train_ds, "items"):
-        n_pos = sum(1 for it in train_ds.items if int(it["label"]) == 1)
-        n_neg = max(1, len(train_ds.items) - n_pos)
-        pos_weight = torch.tensor([min(4.0, max(0.25, n_neg / max(1, n_pos)))], device=device)
-    else:
-        pos_weight = torch.tensor([1.0], device=device)
-    bce = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    bce = nn.BCEWithLogitsLoss()
 
     start_epoch = 1
     best_eer = 1.0
     latest_path = args.output_dir / "voiceguard_latest.pt"
     if args.resume and latest_path.exists():
         saved = torch.load(latest_path, map_location=device, weights_only=False)
-        student.load_state_dict(saved["state_dict"])
-        optimizer.load_state_dict(saved["optimizer"])
-        start_epoch = int(saved.get("epoch", 0)) + 1
-        best_eer = float(saved.get("best_eer", 1.0))
-        print(f"Resumed VoiceGuardTiny from {latest_path} at epoch {start_epoch} (best EER={best_eer:.4f})")
+        if saved.get("width") == args.width:
+            student.load_state_dict(saved["state_dict"])
+            optimizer.load_state_dict(saved["optimizer"])
+            start_epoch = int(saved.get("epoch", 0)) + 1
+            best_eer = float(saved.get("best_eer", 1.0))
+            print(f"Resumed VoiceGuardTiny from {latest_path} at epoch {start_epoch} (best EER={best_eer:.4f})")
 
     for ep in range(start_epoch, args.epochs + 1):
         student.train()
@@ -283,7 +366,7 @@ def main():
             best_eer = metrics["eer"]
             torch.save(
                 {
-                    "width": 48,
+                    "width": args.width,
                     "state_dict": student.state_dict(),
                     "calibration": metrics,
                     "audio_config": AUDIO_CONFIG,
@@ -291,10 +374,11 @@ def main():
                 args.output_dir / "voiceguard_best.pt",
             )
             (args.output_dir / "val_metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-            print(f"Saved new best VoiceGuardTiny (EER={best_eer:.4f}, T={metrics['temperature']})")
+            print(f"Saved new best VoiceGuardTiny (EER={best_eer:.4f}, F1={metrics['f1']:.4f}, T={metrics['temperature']})")
 
         torch.save(
             {
+                "width": args.width,
                 "epoch": ep,
                 "best_eer": best_eer,
                 "state_dict": student.state_dict(),

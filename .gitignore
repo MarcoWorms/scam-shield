@@ -8,6 +8,8 @@ apps/extension/public/ort/
 *.zip
 *.onnx
 *.onnx.data
+*.onnx.part*
+apps/*/public/models/text_tokenizer.json
 *.pt
 *.pth
 *.safetensors

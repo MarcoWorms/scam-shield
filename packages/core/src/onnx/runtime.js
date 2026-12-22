@@ -23,10 +23,45 @@ function configureOrt(wasmPaths) {
   ort.env.wasm.numThreads = canThread ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 }
 
+async function fetchAssembledBytes(baseUrl, meta, onProgress) {
+  const partFiles = Array.isArray(meta.parts) && meta.parts.length > 0 ? meta.parts : [meta.file];
+  const expectedBytes = Number(meta.bytes) || 0;
+  const buffers = [];
+  let loaded = 0;
+
+  for (let idx = 0; idx < partFiles.length; idx++) {
+    const res = await fetch(`${baseUrl}${partFiles[idx]}`);
+    if (!res.ok) {
+      throw new Error(`Could not fetch model artifact ${partFiles[idx]} (HTTP ${res.status})`);
+    }
+    const buf = new Uint8Array(await res.arrayBuffer());
+    buffers.push(buf);
+    loaded += buf.byteLength;
+    if (onProgress) {
+      const pct = expectedBytes > 0
+        ? Math.min(100, Math.round((loaded / expectedBytes) * 100))
+        : Math.round(((idx + 1) / partFiles.length) * 100);
+      onProgress({ loaded, total: expectedBytes || loaded, percent: pct });
+    }
+  }
+
+  if (buffers.length === 1) return buffers[0];
+  const totalLen = buffers.reduce((sum, b) => sum + b.byteLength, 0);
+  const merged = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const b of buffers) {
+    merged.set(b, offset);
+    offset += b.byteLength;
+  }
+  return merged;
+}
+
 export class ScamShieldEngine {
   constructor(options = {}) {
     this.modelsBaseUrl = options.modelsBaseUrl ?? "/models/";
     this.wasmPaths = options.wasmPaths ?? "/ort/";
+    this.onProgress = options.onProgress ?? null;
+    this.cacheHooks = options.cacheHooks ?? null;
     this.manifest = null;
     this.calibration = { ...DEFAULT_CALIBRATION };
     this.textSession = null;
@@ -58,30 +93,73 @@ export class ScamShieldEngine {
       this.manifest = null;
     }
 
-    const textMeta = this.manifest?.models?.text;
-    if (textMeta?.available && textMeta.file && textMeta.tokenizerFile) {
-      try {
-        await this.loadTextModelFromUrls(
-          `${this.modelsBaseUrl}${textMeta.file}`,
-          `${this.modelsBaseUrl}${textMeta.tokenizerFile}`,
-          textMeta
-        );
-      } catch (err) {
-        this.status.lastError = `Text model load skipped: ${err.message}`;
-      }
-    }
-
     const audioMeta = this.manifest?.models?.audio;
-    if (audioMeta?.available && audioMeta.file) {
+    if (audioMeta?.available && (audioMeta.file || audioMeta.parts?.length)) {
       try {
-        await this.loadAudioModelFromUrl(`${this.modelsBaseUrl}${audioMeta.file}`, audioMeta);
+        await this.loadAudioModelFromManifest(audioMeta);
       } catch (err) {
         this.status.lastError = `Audio model load skipped: ${err.message}`;
       }
     }
 
+    const textMeta = this.manifest?.models?.text;
+    if (textMeta?.available && (textMeta.file || textMeta.parts?.length) && textMeta.tokenizerFile) {
+      try {
+        await this.loadTextModelFromManifest(textMeta);
+      } catch (err) {
+        this.status.lastError = `Text model load skipped: ${err.message}`;
+      }
+    }
+
     this.initialized = true;
     return this.getStatus();
+  }
+
+  async loadTextModelFromManifest(meta) {
+    const cacheKey = "bundled_text_model";
+    if (this.cacheHooks?.load && meta.sha256) {
+      const cached = await this.cacheHooks.load(cacheKey).catch(() => null);
+      if (cached?.sha256 === meta.sha256 && cached.bytes && cached.tokenizer) {
+        return this.loadTextModelFromBuffers(new Uint8Array(cached.bytes), cached.tokenizer, meta);
+      }
+    }
+
+    const tokRes = await fetch(`${this.modelsBaseUrl}${meta.tokenizerFile}`);
+    if (!tokRes.ok) throw new Error("Could not fetch text tokenizer");
+    const [tokJson, modelBytes] = await Promise.all([
+      tokRes.json(),
+      fetchAssembledBytes(this.modelsBaseUrl, meta, (p) => {
+        if (this.onProgress) this.onProgress({ kind: "text", ...p });
+      }),
+    ]);
+
+    if (this.cacheHooks?.save && meta.sha256) {
+      await this.cacheHooks
+        .save(cacheKey, { sha256: meta.sha256, name: meta.name, bytes: modelBytes, tokenizer: tokJson })
+        .catch(() => undefined);
+    }
+    return this.loadTextModelFromBuffers(modelBytes, tokJson, meta);
+  }
+
+  async loadAudioModelFromManifest(meta) {
+    const cacheKey = "bundled_audio_model";
+    if (this.cacheHooks?.load && meta.sha256) {
+      const cached = await this.cacheHooks.load(cacheKey).catch(() => null);
+      if (cached?.sha256 === meta.sha256 && cached.bytes) {
+        return this.loadAudioModelFromBuffer(new Uint8Array(cached.bytes), meta);
+      }
+    }
+
+    const modelBytes = await fetchAssembledBytes(this.modelsBaseUrl, meta, (p) => {
+      if (this.onProgress) this.onProgress({ kind: "audio", ...p });
+    });
+
+    if (this.cacheHooks?.save && meta.sha256) {
+      await this.cacheHooks
+        .save(cacheKey, { sha256: meta.sha256, name: meta.name, bytes: modelBytes })
+        .catch(() => undefined);
+    }
+    return this.loadAudioModelFromBuffer(modelBytes, meta);
   }
 
   getStatus() {
