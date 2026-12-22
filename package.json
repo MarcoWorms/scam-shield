@@ -1,0 +1,23 @@
+{
+  "name": "scamshield",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local, privacy-preserving, offline AI scam and synthetic-voice protection for everyday users.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm --workspace @scamshield/web run dev",
+    "preview": "npm --workspace @scamshield/web run preview",
+    "build": "npm run icons && npm run build:web && npm run build:extension",
+    "build:web": "npm --workspace @scamshield/web run build",
+    "build:extension": "npm --workspace @scamshield/extension run build",
+    "deploy": "npm run icons && npm run build:web && npx --yes wrangler deploy",
+    "icons": "node scripts/generate-icons.mjs",
+    "models:install": "node scripts/install-models.mjs",
+    "test": "node --test packages/core/test/*.test.mjs"
+  },
+  "license": "Apache-2.0"
+}

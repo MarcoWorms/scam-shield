@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "calibration": {
+    "textTemperature": 1.0,
+    "audioTemperature": 1.0,
+    "scamHighThreshold": 0.72,
+    "scamCautionThreshold": 0.45,
+    "uncertainBand": [0.36, 0.56],
+    "audioHighThreshold": 0.72,
+    "audioCautionThreshold": 0.45,
+    "audioUncertainBand": [0.36, 0.56]
+  },
+  "models": {
+    "text": {
+      "name": "scamshield-mmbert-small-int8",
+      "file": "text_scam_int8.onnx",
+      "tokenizerFile": "text_tokenizer.json",
+      "available": false,
+      "temperature": 1.0
+    },
+    "audio": {
+      "name": "scamshield-voiceguard-tiny-int8",
+      "file": "voiceguard_int8.onnx",
+      "available": false,
+      "temperature": 1.0
+    }
+  }
+}

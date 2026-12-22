@@ -1,0 +1,94 @@
+const CACHE_NAME = "scamshield-v1";
+const SHARE_CACHE = "scamshield-share-v1";
+
+const PRECACHE_URLS = [
+  "/",
+  "/index.html",
+  "/manifest.webmanifest",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/models/manifest.json",
+];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS).catch(() => undefined))
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((key) => key !== CACHE_NAME && key !== SHARE_CACHE)
+          .map((key) => caches.delete(key))
+      )
+    )
+  );
+  self.clients.claim();
+});
+
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+
+  if (event.request.method === "POST" && url.pathname === "/share-target") {
+    event.respondWith(
+      (async () => {
+        try {
+          const formData = await event.request.formData();
+          const title = String(formData.get("title") || "");
+          const text = String(formData.get("text") || "");
+          const sharedUrl = String(formData.get("url") || "");
+          const audioFile = formData.get("audio");
+
+          const shareCache = await caches.open(SHARE_CACHE);
+          const combinedText = [title, text, sharedUrl].filter(Boolean).join("\n");
+          await shareCache.put(
+            "/__shared_text__",
+            new Response(JSON.stringify({ text: combinedText }), {
+              headers: { "Content-Type": "application/json" },
+            })
+          );
+
+          if (audioFile && typeof audioFile.arrayBuffer === "function") {
+            const buf = await audioFile.arrayBuffer();
+            await shareCache.put(
+              "/__shared_audio__",
+              new Response(buf, {
+                headers: {
+                  "Content-Type": audioFile.type || "audio/ogg",
+                  "X-File-Name": encodeURIComponent(audioFile.name || "shared-voice-note.ogg"),
+                },
+              })
+            );
+          }
+        } catch {
+          // Ignore malformed share payloads and still land cleanly on app.
+        }
+        return Response.redirect("/?shared=1", 303);
+      })()
+    );
+    return;
+  }
+
+  if (event.request.method !== "GET" || url.origin !== self.location.origin) {
+    return;
+  }
+
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      if (cached) return cached;
+      return fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200 && response.type === "basic") {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match("/index.html"));
+    })
+  );
+});

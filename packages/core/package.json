@@ -1,0 +1,16 @@
+{
+  "name": "@scamshield/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./text": "./src/text/index.js",
+    "./audio": "./src/audio/index.js",
+    "./i18n": "./src/i18n/index.js",
+    "./onnx": "./src/onnx/index.js"
+  },
+  "dependencies": {
+    "onnxruntime-web": "^1.31.1"
+  }
+}
