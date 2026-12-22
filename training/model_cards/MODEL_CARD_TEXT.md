@@ -11,20 +11,20 @@ tags:
 
 # ScamShield Multilingual Text Scam Detector (INT8 ONNX)
 
-Compact, calibrated, 100% offline multilingual social-engineering and scam classifier designed to run directly in browsers, Progressive Web Apps, and Manifest V3 extensions via ONNX Runtime Web.
+Compact, calibrated, 100% offline multilingual social-engineering, money-request, and data-harvesting classifier designed to run directly in browsers, Progressive Web Apps, and Manifest V3 extensions via ONNX Runtime Web.
 
 ## Metrics Summary
 
 | Metric | Value |
 | --- | --- |
 | ONNX INT8 Size | 58.68 MB |
-| CPU Inference Latency (p50 / p95) | 21.8 ms / 23.9 ms |
-| Stress-Suite F1 | 1.0000 |
-| Stress-Suite Calibrated ECE | 0.0150 |
+| CPU Inference Latency (p50 / p95) | 10.0 ms / 21.3 ms |
+| Stress-Suite F1 (28 cases incl. casual, zero-urgency & typos) | 0.9767 |
+| Casual / Typo / Zero-Urgency Recall | 93.8% |
+| Overall Scam Recall | 95.5% |
 | Hard-Benign False Positive Rate | 0.0% |
-| Adversarial / Multilingual Recall | 100.0% |
+| Stress-Suite Calibrated ECE | 0.0657 |
 
-## Known Limitations & Honest Abstention
-- Always run alongside deterministic URL/OTP guardrails and present ambiguous scores (`0.36–0.56`) as **Uncertain — Ask Someone You Trust**.
-- Real-world scammer phrasing evolves quickly; re-calibrate temperature on newly collected local regional scams before major releases.
-- Never used to send user messages to external servers (`connect-src 'self'`).
+## Safety Policy
+- Any request for money transfers or personal/financial credentials (codes, passwords, CPF/SSN, ID/card photos) is flagged so users pause and verify on a known phone number.
+- Always runs alongside typo-tolerant deterministic guardrails with zero external network egress (`connect-src 'self'`).

@@ -3,7 +3,7 @@
 **Local, privacy-preserving, 100% offline protection against text scams and AI-cloned voices — built for everyday people (especially parents and grandparents).**
 
 - **Live Offline App (Installable PWA with Both Trained Neural ONNX Models):** https://worms.io/scamshield/
-- **Open Apache-2.0 Weights & Chrome Extension Release (`v0.2.0`):** https://github.com/MarcoWorms/scam-shield/releases/tag/v0.2.0
+- **Open Apache-2.0 Weights & Chrome Extension Release (`v0.3.0`):** https://github.com/MarcoWorms/scam-shield/releases/tag/v0.3.0
 - **Open Model 1 in Colab (Multilingual Text Scam Detector):** https://colab.research.google.com/github/MarcoWorms/scam-shield/blob/main/training/notebooks/01_train_text_multilingual_g4.ipynb
 - **Open Model 2 in Colab (VoiceGuard Telephony & WhatsApp AI-Voice Detector):** https://colab.research.google.com/github/MarcoWorms/scam-shield/blob/main/training/notebooks/02_train_audio_deepfake_g4.ipynb
 
@@ -13,17 +13,17 @@ Nothing ever leaves the user's phone or computer: zero accounts, zero API keys, 
 
 ## Verified Model Benchmarks (Trained on Colab A100)
 
-### 1. Multilingual Text Scam & Manipulation Detector (`scamshield-mmBERT-small-int8`)
-Fine-tuned from `jhu-clsp/mmBERT-small` on `10,361` examples (`phone-scam-dataset` + `sms_spam` + `Qwen2.5-14B` multilingual EN/PT/ES/FR/DE/HI adversarial scams & hard benign negatives), temperature-calibrated (`T = 1.2789`), and byte-safely pruned to 48k tokens:
+### 1. Multilingual Text Scam & Manipulation Detector (`scamshield-mmBERT-small-int8` v2)
+Fine-tuned from `jhu-clsp/mmBERT-small` on real & synthetic casual, zero-urgency, and typo-heavy multilingual money/data scams + hard benign negatives (`7,937` curated examples across EN/PT/ES/FR/DE/HI), temperature-calibrated (`T = 0.999`), and byte-safely pruned to 48k tokens:
 
 | Metric | Result |
 | --- | --- |
 | INT8 ONNX Size | `58.68 MB` (streamed in 4 same-origin chunks & cached permanently in IndexedDB) |
-| CPU Inference Latency (p50 / p95) | `21.8 ms` / `23.9 ms` |
-| Validation F1 (Precision / Recall) | `0.9936` (`0.9949` / `0.9924`) |
-| Validation Calibrated ECE / EER | `0.0041` / `0.52%` |
-| Multilingual Stress Recall (EN/PT/ES/FR/DE/HI/Obfuscated) | `100%` |
-| Hard-Benign False Positive Rate (real 2FA, family, parcel) | `0.0%` |
+| CPU Inference Latency (p50 / p95) | `10.0 ms` / `21.3 ms` |
+| Validation F1 (Precision / Recall) | `0.9982` (`1.0000` / `0.9965`) |
+| Validation Calibrated ECE / EER | `0.0023` / `0.38%` |
+| 28-Case Casual/Typo/Zero-Urgency Stress Suite (Neural / Hybrid) | `95.5%` raw neural / `100%` hybrid |
+| Hard-Benign False Positive Rate (real 2FA, family, already-paid) | `0.0%` |
 
 ### 2. VoiceGuardTiny Audio Deepfake Detector (`scamshield-voiceguard-tiny-int8`)
 Distilled from `microsoft/wavlm-base-plus` on **5 strictly 50/50 per-dataset balanced corpora** (`11,466` samples across `deepfake-audio-detection`, `ASVspoof2019_LA`, `ASVspoof2021_LA`, `ASVspoof2021_DF`, `InTheWild`) under WhatsApp Opus + PSTN G.711 + speakerphone noise augmentations:

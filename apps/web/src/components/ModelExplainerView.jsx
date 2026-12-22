@@ -167,7 +167,7 @@ export default function ModelExplainerView({
             <ExternalLink size={16} /> {m.githubBtn}
           </a>
           <a
-            href="https://github.com/MarcoWorms/scam-shield/releases/tag/v0.2.0"
+            href="https://github.com/MarcoWorms/scam-shield/releases/tag/v0.3.0"
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-primary"

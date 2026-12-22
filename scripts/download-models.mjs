@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = path.join(rootDir, "training", "exported_models");
-const tag = process.argv[2] || "v0.2.0";
+const tag = process.argv[2] || "v0.3.0";
 const repo = "MarcoWorms/scam-shield";
 const files = [
   "text_scam_int8.onnx",

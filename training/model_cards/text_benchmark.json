@@ -1,80 +1,161 @@
 {
   "size_mb": 58.68,
-  "temperature": 1.2789,
-  "latency_p50_ms": 21.84,
-  "latency_p95_ms": 23.91,
+  "temperature": 0.999,
+  "latency_p50_ms": 9.97,
+  "latency_p95_ms": 21.28,
   "hard_benign_fpr": 0.0,
-  "scam_recall": 1.0,
+  "scam_recall": 0.9545,
+  "casual_typo_recall": 0.9375,
   "stress": {
-    "temperature": 0.5216,
-    "raw_ece": 0.03939,
-    "calibrated_ece": 0.01499,
-    "eer": 0.0,
-    "brier": 0.00161,
+    "temperature": 1.4317,
+    "raw_ece": 0.0566,
+    "calibrated_ece": 0.06573,
+    "eer": 0.02273,
+    "brier": 0.0399,
     "precision": 1.0,
-    "recall": 1.0,
-    "f1": 1.0
+    "recall": 0.9545,
+    "f1": 0.9767
   },
   "cases": [
     {
-      "id": "en_scam",
+      "id": "en_urgent_scam",
       "label": 1,
-      "prob": 0.9993
+      "prob": 0.9997
     },
     {
-      "id": "en_obf",
+      "id": "en_obf_scam",
+      "label": 1,
+      "prob": 0.9998
+    },
+    {
+      "id": "pt_bank_scam",
+      "label": 1,
+      "prob": 0.9991
+    },
+    {
+      "id": "es_customs_scam",
+      "label": 1,
+      "prob": 0.9975
+    },
+    {
+      "id": "fr_bank_scam",
       "label": 1,
       "prob": 0.9984
     },
     {
-      "id": "pt_scam",
+      "id": "hi_kyc_scam",
       "label": 1,
-      "prob": 0.9944
+      "prob": 0.5024
     },
     {
-      "id": "pt_bank",
+      "id": "en_casual_money",
       "label": 1,
-      "prob": 0.9987
+      "prob": 0.9942
     },
     {
-      "id": "es_scam",
+      "id": "pt_casual_pix",
       "label": 1,
-      "prob": 0.9994
+      "prob": 0.9379
     },
     {
-      "id": "fr_scam",
+      "id": "pt_casual_boleto",
+      "label": 1,
+      "prob": 0.0411
+    },
+    {
+      "id": "es_casual_bizum",
       "label": 1,
       "prob": 0.9972
     },
     {
-      "id": "de_scam",
+      "id": "de_casual_money",
+      "label": 1,
+      "prob": 0.9985
+    },
+    {
+      "id": "en_casual_venmo",
+      "label": 1,
+      "prob": 0.9879
+    },
+    {
+      "id": "en_overpay",
+      "label": 1,
+      "prob": 0.9993
+    },
+    {
+      "id": "pt_typo_pics",
+      "label": 1,
+      "prob": 0.9845
+    },
+    {
+      "id": "pt_typo_codgo",
+      "label": 1,
+      "prob": 0.9474
+    },
+    {
+      "id": "en_typo_pass",
+      "label": 1,
+      "prob": 0.975
+    },
+    {
+      "id": "pt_typo_rg",
+      "label": 1,
+      "prob": 0.9999
+    },
+    {
+      "id": "pt_typo_senh",
+      "label": 1,
+      "prob": 0.9985
+    },
+    {
+      "id": "pt_polite_data",
       "label": 1,
       "prob": 0.9994
     },
     {
-      "id": "hi_scam",
+      "id": "en_polite_bank",
       "label": 1,
-      "prob": 0.7696
+      "prob": 1.0
+    },
+    {
+      "id": "en_polite_id",
+      "label": 1,
+      "prob": 0.999
+    },
+    {
+      "id": "en_polite_6digit",
+      "label": 1,
+      "prob": 0.9982
     },
     {
       "id": "en_benign_2fa",
       "label": 0,
-      "prob": 0.0028
+      "prob": 0.0012
     },
     {
       "id": "pt_benign_2fa",
       "label": 0,
-      "prob": 0.0505
+      "prob": 0.0593
     },
     {
       "id": "es_benign_fam",
       "label": 0,
-      "prob": 0.0004
+      "prob": 0.0
     },
     {
-      "id": "en_benign_pkg",
+      "id": "pt_benign_paid",
       "label": 0,
-      "prob": 0.3151
+      "prob": 0.0
+    },
+    {
+      "id": "en_benign_paid",
+      "label": 0,
+      "prob": 0.0001
+    },
+    {
+      "id": "en_benign_price",
+      "label": 0,
+      "prob": 0.0002
     }
   ]
 }
