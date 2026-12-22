@@ -114,8 +114,22 @@ def load_audio_datasets(smoke_test: bool, max_samples: int):
             added = 0
             for row in ds:
                 audio = row.get("audio")
-                if not isinstance(audio, dict) or "array" not in audio:
+                arr, sr = None, 16000
+                if isinstance(audio, dict) and "array" in audio:
+                    arr = np.asarray(audio["array"], dtype=np.float32)
+                    sr = int(audio.get("sampling_rate", 16000))
+                elif hasattr(audio, "get_all_samples"):
+                    samples_obj = audio.get_all_samples()
+                    arr = samples_obj.data.cpu().numpy().astype(np.float32)
+                    sr = int(samples_obj.sample_rate)
+                if arr is None or arr.size < 4000:
                     continue
+                if arr.ndim > 1:
+                    arr = arr.mean(axis=0 if arr.shape[0] <= 4 else -1)
+                # Cap stored waveform at 10s to keep RAM compact and fast
+                max_len = sr * 10
+                if len(arr) > max_len:
+                    arr = arr[:max_len]
                 lbl_val = row.get("label", row.get("is_spoof", row.get("spoof", row.get("target"))))
                 lbl_raw = str(lbl_val).strip().lower()
                 if any(k in lbl_raw for k in ["spoof", "fake", "ai", "synth", "tts", "clone", "deepfake", "true"]):
@@ -126,7 +140,7 @@ def load_audio_datasets(smoke_test: bool, max_samples: int):
                     label = int(lbl_raw)
                 else:
                     label = 1 if "mlaad" in repo_id.lower() else 0
-                items.append({"audio": audio, "label": label})
+                items.append({"audio": {"array": arr, "sampling_rate": sr}, "label": label})
                 added += 1
                 if added >= limit:
                     break
